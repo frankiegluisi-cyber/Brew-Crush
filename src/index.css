@@ -438,6 +438,102 @@ body,
   text-shadow: 0 0 5px rgba(36, 152, 218, 0.95);
 }
 
+.bc-ice-overlay.bc-ice-double {
+  border-width: 3px;
+  border-color: rgba(240, 253, 255, 1);
+  box-shadow:
+    inset 0 0 14px rgba(255, 255, 255, 0.92),
+    inset -3px -3px 10px rgba(28, 128, 184, 0.68),
+    0 0 10px rgba(155, 224, 250, 0.65);
+}
+
+.bc-ice-overlay.bc-ice-double::after {
+  content: '❄❄';
+  font-size: 9px;
+  letter-spacing: -1px;
+}
+
+.bc-coffee-spill {
+  position: absolute;
+  width: 12.5%;
+  height: 12.5%;
+  pointer-events: none;
+  z-index: 7;
+  padding: 3px;
+}
+
+.bc-coffee-spill-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 11px;
+  border: 2px solid rgba(217, 119, 6, 0.85);
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(120, 53, 15, 0.14) 36%,
+    rgba(146, 64, 14, 0.56) 82%,
+    rgba(180, 83, 9, 0.72) 100%
+  );
+  box-shadow: inset 0 0 10px rgba(245, 158, 11, 0.45);
+}
+
+/* Café Pet Companion SVG Animations */
+@keyframes petBreathe {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  50% { transform: translateY(-1px) scaleY(1.03); }
+}
+
+@keyframes petTailWag {
+  0%, 100% { transform: rotate(-7deg); }
+  50% { transform: rotate(9deg); }
+}
+
+@keyframes petHappyHop {
+  0% { transform: translateY(0) scale(1, 1); }
+  22% { transform: translateY(-11px) scale(0.95, 1.07); }
+  48% { transform: translateY(0) scale(1.06, 0.94); }
+  72% { transform: translateY(-6px) scale(0.98, 1.03); }
+  100% { transform: translateY(0) scale(1, 1); }
+}
+
+@keyframes petBurstFloat {
+  0% { transform: translateY(4px) scale(0.75); opacity: 0; }
+  25% { opacity: 1; }
+  100% { transform: translateY(-20px) scale(1.1); opacity: 0; }
+}
+
+@keyframes petCelebrateRing {
+  0% { transform: scale(0.55); opacity: 0.95; }
+  100% { transform: scale(1.65); opacity: 0; }
+}
+
+.bc-pet-breathe {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: petBreathe 3.2s infinite ease-in-out;
+}
+
+.bc-pet-tail {
+  transform-box: fill-box;
+  transform-origin: left bottom;
+  animation: petTailWag 1.8s infinite ease-in-out;
+}
+
+.bc-pet-hop {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: petHappyHop 0.72s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bc-pet-burst {
+  animation: petBurstFloat 0.85s ease-out forwards;
+}
+
+.bc-pet-celebrate-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: petCelebrateRing 0.76s ease-out forwards;
+}
+
 /* Custom subtle scrollbars for scrollable menu/shop panels */
 .cafe-scroll::-webkit-scrollbar {
   width: 6px;

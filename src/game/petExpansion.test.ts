@@ -232,3 +232,71 @@ test('Levels 1-20 have valid progression, 5 chapters, twists, coordinate bounds,
   assert.deepEqual(rushA1, rushA2);
   assert.notEqual(JSON.stringify(rushA1.targets) + rushA1.theme, JSON.stringify(rushB.targets) + rushB.theme);
 });
+
+test('sanitizeSave enforces ownership on paid pet cosmetics and LeaderboardService pet/daily helpers work end-to-end', () => {
+  const baseWithStars = sanitizeSave({
+    version: 2,
+    playerName: 'Barista',
+    levelProgress: {
+      1: { bestScore: 5400, stars: 3, completed: true },
+      2: { bestScore: 6500, stars: 3, completed: true },
+    },
+    ownedPetIds: [],
+    petOutfitId: 'outfit-apron', // unowned paid item -> must fall back
+    petAccessoryId: 'acc-chefhat', // unowned paid item -> must fall back
+    petBedId: 'bed-throne', // unowned paid item -> must fall back
+  });
+  assert.equal(baseWithStars.petOutfitId, DEFAULT_PET_OUTFIT_ID);
+  assert.equal(baseWithStars.petAccessoryId, DEFAULT_PET_ACCESSORY_ID);
+  assert.equal(baseWithStars.petBedId, DEFAULT_PET_BED_ID);
+  assert.equal(LeaderboardService.getAvailableStars(baseWithStars), 6);
+
+  // Trigger cheer with no active pet is a no-op
+  const noCheer = LeaderboardService.triggerPetCheer(baseWithStars);
+  assert.equal(noCheer.petMoodShift, 0);
+
+  // First pet species is free
+  const adoptCat = LeaderboardService.purchaseOrEquipPetSpecies(baseWithStars, 'cat');
+  assert.equal(adoptCat.ok, true);
+  assert.equal(adoptCat.nextSave.activePetId, 'cat');
+  assert.equal(LeaderboardService.getAvailableStars(adoptCat.nextSave), 6);
+
+  // Second pet species costs EXTRA_PET_STAR_COST (3)
+  const adoptDog = LeaderboardService.purchaseOrEquipPetSpecies(adoptCat.nextSave, 'dog');
+  assert.equal(adoptDog.ok, true);
+  assert.equal(adoptDog.nextSave.activePetId, 'dog');
+  assert.equal(LeaderboardService.getAvailableStars(adoptDog.nextSave), 6 - EXTRA_PET_STAR_COST);
+
+  // Re-equipping owned species is free
+  const equipCat = LeaderboardService.purchaseOrEquipPetSpecies(adoptDog.nextSave, 'cat');
+  assert.equal(equipCat.ok, true);
+  assert.equal(equipCat.nextSave.activePetId, 'cat');
+  assert.equal(LeaderboardService.getAvailableStars(equipCat.nextSave), 3);
+
+  // Purchasing paid outfit + equipping free default bed
+  const buyApron = LeaderboardService.purchaseOrEquipPetItem(equipCat.nextSave, 'outfit-apron');
+  assert.equal(buyApron.ok, true);
+  assert.equal(buyApron.nextSave.petOutfitId, 'outfit-apron');
+  assert.equal(LeaderboardService.getAvailableStars(buyApron.nextSave), 1);
+
+  const cantAffordThrone = LeaderboardService.purchaseOrEquipPetItem(buyApron.nextSave, 'bed-throne');
+  assert.equal(cantAffordThrone.ok, false);
+  assert.equal(cantAffordThrone.nextSave.petBedId, DEFAULT_PET_BED_ID);
+
+  // Cheer & consume mood shift
+  const cheered = LeaderboardService.triggerPetCheer(buyApron.nextSave);
+  assert.equal(cheered.petMoodShift, 1);
+  const consumed = LeaderboardService.consumePetMoodShift(cheered);
+  assert.equal(consumed.petMoodShift, 0);
+
+  // Daily rush score recording
+  const daily1 = LeaderboardService.recordDailyRushScore(consumed, '2026-12-28', 14200);
+  assert.equal(daily1.isNewBestDaily, true);
+  assert.equal(daily1.nextSave.dailyRushSeed, '2026-12-28');
+  assert.equal(daily1.nextSave.bestDailyScore, 14200);
+
+  const daily2 = LeaderboardService.recordDailyRushScore(daily1.nextSave, '2026-12-29', 9800);
+  assert.equal(daily2.isNewBestDaily, false);
+  assert.equal(daily2.nextSave.dailyRushSeed, '2026-12-29');
+  assert.equal(daily2.nextSave.bestDailyScore, 14200);
+});

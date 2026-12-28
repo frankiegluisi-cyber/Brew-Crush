@@ -11,9 +11,12 @@ import {
   DEFAULT_PET_OUTFIT_ID,
   getPetAccessoryById,
   getPetBedById,
+  getPetItemById,
   getPetOutfitById,
+  getPetSpeciesById,
   isValidPetCatalogId,
   isValidPetSpeciesId,
+  type PetId,
 } from '../data/petCatalog';
 import {
   getAbilityById,
@@ -22,7 +25,7 @@ import {
   isValidAbilityId,
   MAX_AUTO_BREW_LEVEL,
 } from '../game/decorStats';
-import { getPetSpentStars } from '../game/petStats';
+import { getPetSpeciesUnlockCost, getPetSpentStars } from '../game/petStats';
 import type {
   AudioSettings,
   LeaderboardEntry,
@@ -228,19 +231,27 @@ export function sanitizeSave(raw: unknown): SaveData {
       ? obj.activePetId
       : null;
 
+  const outfitItem =
+    typeof obj.petOutfitId === 'string' ? getPetOutfitById(obj.petOutfitId) : undefined;
   const petOutfitId =
-    typeof obj.petOutfitId === 'string' && getPetOutfitById(obj.petOutfitId)
-      ? obj.petOutfitId
+    outfitItem && (outfitItem.cost === 0 || ownedPetSet.has(outfitItem.id))
+      ? outfitItem.id
       : DEFAULT_PET_OUTFIT_ID;
 
+  const accessoryItem =
+    typeof obj.petAccessoryId === 'string'
+      ? getPetAccessoryById(obj.petAccessoryId)
+      : undefined;
   const petAccessoryId =
-    typeof obj.petAccessoryId === 'string' && getPetAccessoryById(obj.petAccessoryId)
-      ? obj.petAccessoryId
+    accessoryItem && (accessoryItem.cost === 0 || ownedPetSet.has(accessoryItem.id))
+      ? accessoryItem.id
       : DEFAULT_PET_ACCESSORY_ID;
 
+  const bedItem =
+    typeof obj.petBedId === 'string' ? getPetBedById(obj.petBedId) : undefined;
   const petBedId =
-    typeof obj.petBedId === 'string' && getPetBedById(obj.petBedId)
-      ? obj.petBedId
+    bedItem && (bedItem.cost === 0 || ownedPetSet.has(bedItem.id))
+      ? bedItem.id
       : DEFAULT_PET_BED_ID;
 
   const rawMoodShift = Number(obj.petMoodShift);
@@ -559,6 +570,123 @@ export const LeaderboardService = {
     };
     this.save(nextSave);
     return { ok: true, nextSave };
+  },
+
+  purchaseOrEquipPetSpecies(
+    data: SaveData,
+    petId: PetId
+  ): { ok: boolean; reason?: string; nextSave: SaveData } {
+    const species = getPetSpeciesById(petId);
+    if (!species) {
+      return { ok: false, reason: 'Pet species not found.', nextSave: data };
+    }
+    const owned = data.ownedPetIds ?? [];
+    if (owned.includes(petId)) {
+      const nextSave: SaveData = { ...data, activePetId: petId };
+      this.save(nextSave);
+      return { ok: true, nextSave };
+    }
+
+    const cost = getPetSpeciesUnlockCost(owned, petId);
+    const available = this.getAvailableStars(data);
+    if (cost > 0 && available < cost) {
+      const needed = cost - available;
+      return {
+        ok: false,
+        reason: `Need ${needed} more Star${needed === 1 ? '' : 's'} to adopt ${species.name}.`,
+        nextSave: data,
+      };
+    }
+
+    const nextSave: SaveData = {
+      ...data,
+      ownedPetIds: [...owned, petId],
+      activePetId: petId,
+    };
+    this.save(nextSave);
+    return { ok: true, nextSave };
+  },
+
+  purchaseOrEquipPetItem(
+    data: SaveData,
+    itemId: string
+  ): { ok: boolean; reason?: string; nextSave: SaveData } {
+    const item = getPetItemById(itemId);
+    if (!item) {
+      return { ok: false, reason: 'Pet item not found.', nextSave: data };
+    }
+
+    const slotUpdate: Partial<SaveData> =
+      item.slot === 'outfit'
+        ? { petOutfitId: item.id }
+        : item.slot === 'accessory'
+          ? { petAccessoryId: item.id }
+          : { petBedId: item.id };
+
+    const owned = data.ownedPetIds ?? [];
+    if (item.cost === 0 || owned.includes(item.id)) {
+      const nextSave: SaveData = { ...data, ...slotUpdate };
+      this.save(nextSave);
+      return { ok: true, nextSave };
+    }
+
+    const available = this.getAvailableStars(data);
+    if (available < item.cost) {
+      const needed = item.cost - available;
+      return {
+        ok: false,
+        reason: `Need ${needed} more Star${needed === 1 ? '' : 's'} to unlock ${item.name}.`,
+        nextSave: data,
+      };
+    }
+
+    const nextSave: SaveData = {
+      ...data,
+      ownedPetIds: [...owned, item.id],
+      ...slotUpdate,
+    };
+    this.save(nextSave);
+    return { ok: true, nextSave };
+  },
+
+  triggerPetCheer(data: SaveData): SaveData {
+    if (!data.activePetId || !isValidPetSpeciesId(data.activePetId)) {
+      return data;
+    }
+    const nextSave: SaveData = {
+      ...data,
+      petMoodShift: Math.max(1, data.petMoodShift ?? 0),
+    };
+    this.save(nextSave);
+    return nextSave;
+  },
+
+  consumePetMoodShift(data: SaveData): SaveData {
+    const cur = Math.max(0, Math.floor(data.petMoodShift ?? 0));
+    if (cur <= 0) return data;
+    const nextSave: SaveData = {
+      ...data,
+      petMoodShift: Math.max(0, cur - 1),
+    };
+    this.save(nextSave);
+    return nextSave;
+  },
+
+  recordDailyRushScore(
+    data: SaveData,
+    dateKey: string,
+    score: number
+  ): { nextSave: SaveData; isNewBestDaily: boolean } {
+    const cleanScore = Math.max(0, Math.floor(Number(score) || 0));
+    const prevBest = Math.max(0, Math.floor(data.bestDailyScore ?? 0));
+    const isNewBestDaily = cleanScore > prevBest;
+    const nextSave: SaveData = {
+      ...data,
+      dailyRushSeed: dateKey.trim().slice(0, 32),
+      bestDailyScore: isNewBestDaily ? cleanScore : prevBest,
+    };
+    this.save(nextSave);
+    return { nextSave, isNewBestDaily };
   },
 
   resetDecor(data: SaveData): SaveData {

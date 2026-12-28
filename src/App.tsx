@@ -31,8 +31,20 @@ import {
   getDrinkMetaForLevel,
   getTargetIconDataUriForLevel,
 } from './data/drinkSets';
-import { getLevelById, LEVELS } from './data/levels';
+import {
+  DAILY_RUSH_LEVEL_ID,
+  getDailyRushLevel,
+  getLevelById,
+  LEVELS,
+} from './data/levels';
+import {
+  getPetItemById,
+  getPetSpeciesById,
+  isValidPetSpeciesId,
+  type PetId,
+} from './data/petCatalog';
 import { computeActiveCafeStats } from './game/decorStats';
+import { computePetBonusStats } from './game/petStats';
 import { LeaderboardService } from './services/LeaderboardService';
 import type {
   AppView,
@@ -104,6 +116,11 @@ export default function App() {
   } | null>(null);
   const [npcSignal, setNpcSignal] = useState<NpcSignal | null>(null);
   const [goldenTipActive, setGoldenTipActive] = useState(false);
+  const [petCelebrateSeq, setPetCelebrateSeq] = useState(0);
+
+  const runTipBonusRef = useRef(0);
+  const runAutoBrewBonusRef = useRef(0);
+  const runBonusMovesRef = useRef(0);
 
   const emitNpcSignal = useCallback(
     (kind: NpcSignal['kind'], label?: string) => {
@@ -176,6 +193,8 @@ export default function App() {
   const handleCustomerOrderFulfilled = useCallback(
     (event: CustomerOrderFulfilledEvent) => {
       sound.playCustomerTip(event.bonusMove > 0);
+      runTipBonusRef.current += event.bonusScore;
+      runBonusMovesRef.current += event.bonusMove;
       setCustomerBonus((prev) => ({
         seq: (prev?.seq ?? 0) + 1,
         score: event.bonusScore,
@@ -207,7 +226,14 @@ export default function App() {
     };
   }, [sound]);
 
-  const activeLevel = useMemo(() => getLevelById(activeLevelId), [activeLevelId]);
+  const todayRushKey = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const activeLevel = useMemo(
+    () =>
+      activeLevelId === DAILY_RUSH_LEVEL_ID
+        ? getDailyRushLevel(todayRushKey)
+        : getLevelById(activeLevelId),
+    [activeLevelId, todayRushKey]
+  );
   const totalStarsEarned = useMemo(
     () => LeaderboardService.getTotalStarsEarned(save),
     [save]
@@ -223,15 +249,29 @@ export default function App() {
     () => LeaderboardService.getSortedLeaderboard(save),
     [save]
   );
+  const petBonusStats = useMemo(
+    () => computePetBonusStats(save),
+    [
+      save.activePetId,
+      save.petOutfitId,
+      save.petAccessoryId,
+      save.petBedId,
+      save.petMoodShift,
+    ]
+  );
   const activeCafeStats = useMemo(
     () =>
       computeActiveCafeStats(
         save.cafeLayout,
         save.ownedDecorIds,
-        save.autoBrewLevel ?? 0
+        save.autoBrewLevel ?? 0,
+        petBonusStats
       ),
-    [save.cafeLayout, save.ownedDecorIds, save.autoBrewLevel]
+    [save.cafeLayout, save.ownedDecorIds, save.autoBrewLevel, petBonusStats]
   );
+  const activePetId: PetId | null = isValidPetSpeciesId(save.activePetId)
+    ? save.activePetId
+    : null;
 
   // Next recommended playable level for quick-play CTA
   const nextPlayableLevelId = useMemo(() => {
@@ -267,7 +307,13 @@ export default function App() {
       setActiveLevelId(levelId);
       setLevelEndSummary(null);
       setGoldenTipActive(false);
-      const cfg = getLevelById(levelId);
+      runTipBonusRef.current = 0;
+      runAutoBrewBonusRef.current = 0;
+      runBonusMovesRef.current = activeCafeStats.bonusMoves;
+      const cfg =
+        levelId === DAILY_RUSH_LEVEL_ID
+          ? getDailyRushLevel(todayRushKey)
+          : getLevelById(levelId);
       setHud({
         movesLeft: cfg.moves + activeCafeStats.bonusMoves,
         score: 0,
@@ -280,7 +326,7 @@ export default function App() {
       setRunKey((k) => k + 1);
       setView('playing');
     },
-    [sound, activeCafeStats.bonusMoves]
+    [sound, activeCafeStats.bonusMoves, todayRushKey]
   );
 
   // Support ?autostart=1 (and optional ?level=N) for instant launch into active gameplay
@@ -306,15 +352,59 @@ export default function App() {
       stars: number;
       movesRemaining: number;
       bonusPoints: number;
+      decorBonusPoints?: number;
+      autoBrewBonusPoints?: number;
+      petBonusPoints?: number;
+      bonusMovesGranted?: number;
     }) => {
+      const breakdown = {
+        decorBonusPoints: result.decorBonusPoints ?? 0,
+        autoBrewBonusPoints:
+          result.autoBrewBonusPoints ?? runAutoBrewBonusRef.current,
+        tipBonusPoints: runTipBonusRef.current,
+        petBonusPoints: result.petBonusPoints ?? 0,
+        bonusMovesGranted:
+          result.bonusMovesGranted ?? runBonusMovesRef.current,
+      };
+
       if (result.won) {
+        if (activeLevelId === DAILY_RUSH_LEVEL_ID) {
+          const dailyRec = LeaderboardService.recordDailyRushScore(
+            saveRef.current,
+            todayRushKey,
+            result.score
+          );
+          const finalSave =
+            (dailyRec.nextSave.petMoodShift ?? 0) > 0
+              ? LeaderboardService.consumePetMoodShift(dailyRec.nextSave)
+              : dailyRec.nextSave;
+          setSave(finalSave);
+          setLevelEndSummary({
+            won: true,
+            levelId: activeLevelId,
+            score: result.score,
+            stars: result.stars,
+            previousBestStars: 0,
+            newlyEarnedStars: 0,
+            movesRemaining: result.movesRemaining,
+            bonusPoints: result.bonusPoints,
+            isNewBestScore: dailyRec.isNewBestDaily,
+            ...breakdown,
+          });
+          return;
+        }
+
         const rec = LeaderboardService.recordLevelCompletion(
           saveRef.current,
           activeLevelId,
           result.score,
           result.stars
         );
-        setSave(rec.nextSave);
+        const finalSave =
+          (rec.nextSave.petMoodShift ?? 0) > 0
+            ? LeaderboardService.consumePetMoodShift(rec.nextSave)
+            : rec.nextSave;
+        setSave(finalSave);
         setLevelEndSummary({
           won: true,
           levelId: activeLevelId,
@@ -325,8 +415,12 @@ export default function App() {
           movesRemaining: result.movesRemaining,
           bonusPoints: result.bonusPoints,
           isNewBestScore: rec.isNewBestScore,
+          ...breakdown,
         });
       } else {
+        if ((saveRef.current.petMoodShift ?? 0) > 0) {
+          setSave(LeaderboardService.consumePetMoodShift(saveRef.current));
+        }
         setLevelEndSummary({
           won: false,
           levelId: activeLevelId,
@@ -337,10 +431,11 @@ export default function App() {
           movesRemaining: 0,
           bonusPoints: 0,
           isNewBestScore: false,
+          ...breakdown,
         });
       }
     },
-    [activeLevelId]
+    [activeLevelId, todayRushKey]
   );
 
   // Café Decorator Actions
@@ -396,6 +491,7 @@ export default function App() {
 
   const handleAutoBrewPour = useCallback(
     (info: { cupsPoured: number; zappedIce: boolean; drink?: DrinkType }) => {
+      runAutoBrewBonusRef.current += info.cupsPoured * 90;
       emitNpcSignal('autobrew', `Auto-Brew +${info.cupsPoured}`);
       setCafeReaction((prev) => ({
         seq: prev.seq + 1,
@@ -405,6 +501,65 @@ export default function App() {
     },
     [emitNpcSignal]
   );
+
+  const handleSelectPetSpecies = (petId: PetId) => {
+    sound.unlock();
+    const wasOwned = (save.ownedPetIds ?? []).includes(petId);
+    const res = LeaderboardService.purchaseOrEquipPetSpecies(save, petId);
+    if (!res.ok) {
+      showToast(res.reason ?? 'Not enough Stars yet!');
+      sound.playInvalidSwap();
+      return;
+    }
+    if (wasOwned) sound.playDecorEquip();
+    else sound.playDecorPurchase();
+    setSave(res.nextSave);
+    setPetCelebrateSeq((s) => s + 1);
+    const species = getPetSpeciesById(petId);
+    emitNpcSignal('pet', species ? `${species.name}!` : 'New Pet!');
+    showToast(
+      wasOwned
+        ? `${species?.name ?? 'Companion'} is now greeting guests!`
+        : `Adopted ${species?.name ?? 'Companion'}!`
+    );
+  };
+
+  const handleSelectPetItem = (itemId: string) => {
+    sound.unlock();
+    const item = getPetItemById(itemId);
+    const wasOwned =
+      item?.cost === 0 || (save.ownedPetIds ?? []).includes(itemId);
+    const res = LeaderboardService.purchaseOrEquipPetItem(save, itemId);
+    if (!res.ok) {
+      showToast(res.reason ?? 'Not enough Stars yet!');
+      sound.playInvalidSwap();
+      return;
+    }
+    if (wasOwned) sound.playDecorEquip();
+    else sound.playDecorPurchase();
+    setSave(res.nextSave);
+    setPetCelebrateSeq((s) => s + 1);
+    emitNpcSignal('pet', item ? item.name : 'Pet Style!');
+    showToast(
+      wasOwned
+        ? `Equipped ${item?.name ?? 'pet style'}!`
+        : `Unlocked & equipped ${item?.name ?? 'pet style'}!`
+    );
+  };
+
+  const handleTriggerPetCheer = () => {
+    sound.unlock();
+    if (!activePetId) {
+      showToast('Adopt a Café Pet in the Decorator Shop first!');
+      return;
+    }
+    const nextSave = LeaderboardService.triggerPetCheer(save);
+    sound.playDecorEquip();
+    setSave(nextSave);
+    setPetCelebrateSeq((s) => s + 1);
+    emitNpcSignal('pet', 'Pet Boost!');
+    showToast('Pet Mood Boost active for your next shift!');
+  };
 
   const handleEquipDecor = (decorId: string) => {
     sound.unlock();
@@ -457,6 +612,12 @@ export default function App() {
             npcSignal={npcSignal}
             goldenTipActive={goldenTipActive}
             levelId={activeLevel.id}
+            activePetId={activePetId}
+            petOutfitId={save.petOutfitId}
+            petAccessoryId={save.petAccessoryId}
+            petBedId={save.petBedId}
+            petMoodActive={petBonusStats.petMoodActive}
+            petCelebrateSeq={petCelebrateSeq}
           />
         </div>
       )}
@@ -719,6 +880,13 @@ export default function App() {
                   onSelectSlot={(slot) => openDecoratorAt(slot)}
                   activeStats={activeCafeStats}
                   npcSignal={npcSignal}
+                  activePetId={activePetId}
+                  petOutfitId={save.petOutfitId}
+                  petAccessoryId={save.petAccessoryId}
+                  petBedId={save.petBedId}
+                  petMoodActive={petBonusStats.petMoodActive}
+                  petCelebrateSeq={petCelebrateSeq}
+                  onClickPet={handleTriggerPetCheer}
                 />
               </div>
 
@@ -732,7 +900,7 @@ export default function App() {
                     {save.playerName}&apos;s Café
                   </h1>
                   <p className="text-xs sm:text-sm text-amber-100/75 mt-2 leading-relaxed">
-                    Match handcrafted espresso drinks across 7 atmospheric shifts. Spend
+                    Match handcrafted espresso drinks across {LEVELS.length} atmospheric shifts. Spend
                     your earned Stars to furnish and style your own coffee shop—click any
                     part of your café interior to customize it.
                   </p>
@@ -781,15 +949,15 @@ export default function App() {
               </div>
             </section>
 
-            {/* 7-Level Specialty Menu Grid */}
+            {/* 20-Level Specialty Menu Grid */}
             <section className="flex flex-col gap-3.5 pb-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="font-display text-xl font-bold text-[#FAF3E6]">
-                    7-Level Roastery Menu
+                    {LEVELS.length}-Level Roastery Menu
                   </h2>
                   <p className="text-xs text-amber-100/65">
-                    Tier 1 (Levels 1–4): Combo Mastery · Tier 2 (Levels 5–7): Frosted Ice Cubes
+                    Tier 1 (Levels 1–4): Combo Mastery · Tier 2 (Levels 5–20): Frosted Ice, Spills &amp; VIPs
                   </p>
                 </div>
 
@@ -801,7 +969,7 @@ export default function App() {
                     setSave((prev) => LeaderboardService.setUnlockAll(prev, nextUnlock));
                     showToast(
                       nextUnlock
-                        ? 'All 7 levels unlocked for open play.'
+                        ? `All ${LEVELS.length} levels unlocked for open play.`
                         : 'Sequential progression restored.'
                     );
                   }}
@@ -922,6 +1090,16 @@ export default function App() {
             unlockedAbilityIds={save.unlockedAbilityIds ?? []}
             npcSignal={npcSignal}
             initialCategory={decoratorInitialCategory}
+            ownedPetIds={save.ownedPetIds ?? []}
+            activePetId={activePetId}
+            petOutfitId={save.petOutfitId}
+            petAccessoryId={save.petAccessoryId}
+            petBedId={save.petBedId}
+            petMoodShift={save.petMoodShift ?? 0}
+            petCelebrateSeq={petCelebrateSeq}
+            onSelectPetSpecies={handleSelectPetSpecies}
+            onSelectPetItem={handleSelectPetItem}
+            onTriggerPetCheer={handleTriggerPetCheer}
             onPurchase={handlePurchaseDecor}
             onEquip={handleEquipDecor}
             onSetArrangement={handleSetArrangement}
@@ -961,11 +1139,19 @@ export default function App() {
                   const done = collected >= (goal ?? 0);
                   const isArriving =
                     arrivePulse.target === targetKey && arrivePulse.seq > 0;
-                  const iconUri = getTargetIconDataUriForLevel(activeLevel.id, targetKey);
+                  const iconUri = getTargetIconDataUriForLevel(
+                    activeLevel.id,
+                    targetKey,
+                    activeLevel.drinkSet
+                  );
                   const label =
                     targetKey === 'ice'
                       ? 'Frosted Ice'
-                      : getDrinkMetaForLevel(activeLevel.id, targetKey).shortName;
+                      : getDrinkMetaForLevel(
+                          activeLevel.id,
+                          targetKey,
+                          activeLevel.drinkSet
+                        ).shortName;
 
                   return (
                     <div
@@ -1080,6 +1266,12 @@ export default function App() {
                   npcSignal={npcSignal}
                   goldenTipActive={goldenTipActive}
                   levelId={activeLevel.id}
+                  activePetId={activePetId}
+                  petOutfitId={save.petOutfitId}
+                  petAccessoryId={save.petAccessoryId}
+                  petBedId={save.petBedId}
+                  petMoodActive={petBonusStats.petMoodActive}
+                  petCelebrateSeq={petCelebrateSeq}
                 />
               </div>
             )}
@@ -1109,6 +1301,7 @@ export default function App() {
                 unlockedAbilityIds={save.unlockedAbilityIds ?? []}
                 onAutoBrewPour={handleAutoBrewPour}
                 onGoldenTipActivated={setGoldenTipActive}
+                petScoreBonusPct={petBonusStats.scoreBonusPct}
                 onLevelFinish={handleLevelFinish}
               />
             </div>
@@ -1121,6 +1314,9 @@ export default function App() {
         <ResultModal
           summary={levelEndSummary}
           availableStars={availableStars}
+          levelConfig={activeLevel}
+          onStartDailyRush={() => startLevel(DAILY_RUSH_LEVEL_ID)}
+          bestDailyScore={save.bestDailyScore ?? 0}
           onNextLevel={() => startLevel(Math.min(LEVELS.length, levelEndSummary.levelId + 1))}
           onReplay={() => startLevel(levelEndSummary.levelId)}
           onOpenDecorator={() => openDecoratorAt('espressoBar')}

@@ -16,12 +16,15 @@ import {
 } from 'lucide-react';
 import { DRINKS, GOLDEN_BEAN_DATA_URI, ICE_ICON_DATA_URI } from '../data/drinks';
 import { getLevelById, LEVELS } from '../data/levels';
-import type { LeaderboardEntry, LevelEndSummary } from '../types/game';
+import type { LeaderboardEntry, LevelConfig, LevelEndSummary } from '../types/game';
 
 /* ==================== RESULT MODAL ==================== */
 interface ResultModalProps {
   summary: LevelEndSummary;
   availableStars: number;
+  levelConfig?: LevelConfig;
+  onStartDailyRush?: () => void;
+  bestDailyScore?: number;
   onNextLevel: () => void;
   onReplay: () => void;
   onOpenDecorator: () => void;
@@ -31,13 +34,38 @@ interface ResultModalProps {
 export function ResultModal({
   summary,
   availableStars,
+  levelConfig,
+  onStartDailyRush,
+  bestDailyScore,
   onNextLevel,
   onReplay,
   onOpenDecorator,
   onBackToLobby,
 }: ResultModalProps) {
-  const level = getLevelById(summary.levelId);
-  const hasNextLevel = summary.levelId < LEVELS.length;
+  const level = levelConfig ?? getLevelById(summary.levelId);
+  const isDailyRush = Boolean(level.isDailyRush);
+  const hasNextLevel = !isDailyRush && summary.levelId < LEVELS.length;
+  const showDailyRushButton =
+    summary.won && summary.levelId === LEVELS.length && Boolean(onStartDailyRush);
+
+  const bonusParts: string[] = [];
+  if ((summary.decorBonusPoints ?? 0) > 0) {
+    bonusParts.push(`Decor +${summary.decorBonusPoints?.toLocaleString()}`);
+  }
+  if ((summary.autoBrewBonusPoints ?? 0) > 0) {
+    bonusParts.push(`Auto-Brew +${summary.autoBrewBonusPoints?.toLocaleString()}`);
+  }
+  if ((summary.tipBonusPoints ?? 0) > 0) {
+    bonusParts.push(`Tips +${summary.tipBonusPoints?.toLocaleString()}`);
+  }
+  if ((summary.petBonusPoints ?? 0) > 0) {
+    bonusParts.push(`Pet +${summary.petBonusPoints?.toLocaleString()}`);
+  }
+  if ((summary.bonusMovesGranted ?? 0) > 0) {
+    bonusParts.push(
+      `+${summary.bonusMovesGranted} Move${summary.bonusMovesGranted === 1 ? '' : 's'}`
+    );
+  }
 
   return (
     <div
@@ -57,7 +85,7 @@ export function ResultModal({
           }}
         >
           <p className="text-xs uppercase tracking-[0.2em] text-amber-300/90 font-semibold">
-            Level {level.id} · {level.name}
+            {isDailyRush ? level.subtitle : `Level ${level.id} · ${level.name}`}
           </p>
           <h2
             id="result-modal-title"
@@ -103,10 +131,31 @@ export function ResultModal({
                 </span>
               </div>
             )}
+            {bonusParts.length > 0 && (
+              <div
+                data-testid="result-bonus-breakdown"
+                className="flex flex-wrap items-center justify-between gap-1 text-[11px] pt-1 border-t border-amber-900/10 text-[#6C5749]"
+              >
+                <span className="font-semibold">Café Boosts</span>
+                <span className="font-mono-num font-bold text-[#4A2F1E] text-right">
+                  {bonusParts.join(' · ')}
+                </span>
+              </div>
+            )}
+            {isDailyRush && (bestDailyScore ?? 0) > 0 && (
+              <div className="flex items-center justify-between text-xs pt-1 border-t border-amber-900/10">
+                <span className="text-[#6C5749] font-medium">Best Daily Rush</span>
+                <span className="font-mono-num font-bold text-amber-800">
+                  {(bestDailyScore ?? 0).toLocaleString()}
+                </span>
+              </div>
+            )}
             {summary.isNewBestScore && summary.won && (
               <div className="flex items-center gap-1.5 text-xs font-bold text-amber-800 pt-1 border-t border-amber-900/10">
                 <Award className="w-4 h-4 text-amber-600" />
-                New Personal Best for Level {level.id}!
+                {isDailyRush
+                  ? 'New Daily Rush Personal Best!'
+                  : `New Personal Best for Level ${level.id}!`}
               </div>
             )}
           </div>
@@ -156,12 +205,24 @@ export function ResultModal({
               </button>
             )}
 
+            {showDailyRushButton && (
+              <button
+                type="button"
+                data-testid="daily-rush-cta"
+                onClick={onStartDailyRush}
+                className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#1D110A] font-bold text-base inline-flex items-center justify-center gap-2 shadow-md cursor-pointer transition-colors"
+              >
+                <Sparkles className="w-4 h-4" />
+                Daily Rush Shift
+              </button>
+            )}
+
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
                 onClick={onReplay}
                 className={`py-2.5 rounded-xl font-bold text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                  !summary.won || !hasNextLevel
+                  !summary.won || (!hasNextLevel && !showDailyRushButton)
                     ? 'bg-amber-500 hover:bg-amber-400 text-[#1D110A]'
                     : 'bg-[#E6D5B8] hover:bg-[#DAC5A2] text-[#241812]'
                 }`}

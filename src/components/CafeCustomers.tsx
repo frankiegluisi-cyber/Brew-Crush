@@ -560,7 +560,7 @@ export function CafeCustomers({
     }
   }, [reactionSeq, reactionIntensity, reactionColor]);
 
-  // Trigger visible NPC reaction when npcSignal increments (decor purchase, auto-brew pour, admire)
+  // Trigger visible NPC reaction when npcSignal increments (decor purchase, auto-brew pour, admire, pet)
   const lastNpcSignalSeqRef = useRef(npcSignal?.seq ?? 0);
   useEffect(() => {
     if (!npcSignal || npcSignal.seq <= lastNpcSignalSeqRef.current) return;
@@ -590,18 +590,24 @@ export function CafeCustomers({
       const useTipLabel =
         idx === 0 &&
         Boolean(npcSignal.label) &&
-        (npcSignal.kind === 'purchase' || npcSignal.kind === 'autobrew');
+        (npcSignal.kind === 'purchase' ||
+          npcSignal.kind === 'autobrew' ||
+          npcSignal.kind === 'pet');
 
       sim.reactDuration = 1.35;
       sim.reactTimer = 1.35;
-      sim.reactIntensity = npcSignal.kind === 'purchase' ? 3 : 2;
+      sim.reactIntensity =
+        npcSignal.kind === 'purchase' || npcSignal.kind === 'pet' ? 3 : 2;
       sim.popupKind = useTipLabel ? 'tip' : signalPopup;
       sim.popupColor = useTipLabel ? '#FFE07D' : signalColor;
       if (useTipLabel && npcSignal.label) {
         sim.tipLabel = npcSignal.label;
       }
       if (sim.phase === 'paused' && !sim.order) {
-        sim.pauseTimer = Math.max(sim.pauseTimer, 2.6);
+        sim.pauseTimer = Math.max(
+          sim.pauseTimer,
+          npcSignal.kind === 'pet' ? 2.8 : 2.6
+        );
       }
       changed = true;
     });

@@ -57,12 +57,17 @@ interface MatchBoardProps {
     drink?: DrinkType;
   }) => void;
   onGoldenTipActivated?: (active: boolean) => void;
+  petScoreBonusPct?: number;
   onLevelFinish: (result: {
     won: boolean;
     score: number;
     stars: number;
     movesRemaining: number;
     bonusPoints: number;
+    decorBonusPoints?: number;
+    autoBrewBonusPoints?: number;
+    petBonusPoints?: number;
+    bonusMovesGranted?: number;
   }) => void;
 }
 
@@ -165,6 +170,7 @@ export function MatchBoard({
   unlockedAbilityIds = [],
   onAutoBrewPour,
   onGoldenTipActivated,
+  petScoreBonusPct = 0,
   onLevelFinish,
 }: MatchBoardProps) {
   const trayRef = useRef<HTMLDivElement | null>(null);
@@ -186,12 +192,22 @@ export function MatchBoard({
 
   const cafeStatsRef = useRef(cafeStats);
   cafeStatsRef.current = cafeStats;
+  const petScoreBonusPctRef = useRef(petScoreBonusPct);
+  petScoreBonusPctRef.current = petScoreBonusPct;
   const autoBrewLevelRef = useRef(autoBrewLevel);
   autoBrewLevelRef.current = autoBrewLevel;
   const onAutoBrewPourRef = useRef(onAutoBrewPour);
   onAutoBrewPourRef.current = onAutoBrewPour;
   const onGoldenTipActivatedRef = useRef(onGoldenTipActivated);
   onGoldenTipActivatedRef.current = onGoldenTipActivated;
+
+  const decorBonusPointsRef = useRef(0);
+  const autoBrewBonusPointsRef = useRef(0);
+  const petBonusPointsRef = useRef(0);
+  const bonusMovesGrantedRef = useRef(cafeStats?.bonusMoves ?? 0);
+  const iceHpRef = useRef<Map<string, number>>(new Map());
+  const coffeeSpillRef = useRef<Set<string>>(new Set());
+  const [coffeeSpills, setCoffeeSpills] = useState<string[]>([]);
 
   const autoBrewMovesRef = useRef(0);
   const pendingMoveForAutoBrewRef = useRef(false);
@@ -286,10 +302,12 @@ export function MatchBoard({
     keys.forEach((k) => {
       const img = new Image();
       img.src =
-        k === 'ice' ? ICE_ICON_DATA_URI : getDrinkMetaForLevel(level.id, k).dataUri;
+        k === 'ice'
+          ? ICE_ICON_DATA_URI
+          : getDrinkMetaForLevel(level.id, k, level.drinkSet).dataUri;
       iconImagesRef.current[k] = img;
     });
-  }, [level.id]);
+  }, [level.id, level.drinkSet]);
 
   const syncTiles = useCallback(() => {
     const list: Tile[] = [];
@@ -911,6 +929,18 @@ export function MatchBoard({
   // ==================== CLEAN GRID GENERATION ====================
   const generateCleanGrid = useCallback((cfg: LevelConfig): Array<Array<Tile | null>> => {
     const iceSet = new Set(cfg.iceCoords.map(([r, c]) => cellKey(r, c)));
+    const nextIceHp = new Map<string, number>();
+    for (const [r, c] of cfg.iceCoords) {
+      nextIceHp.set(cellKey(r, c), 1);
+    }
+    for (const [r, c] of cfg.doubleIceCoords ?? []) {
+      nextIceHp.set(cellKey(r, c), 2);
+    }
+    iceHpRef.current = nextIceHp;
+
+    const nextSpills = new Set((cfg.coffeeSpillCoords ?? []).map(([r, c]) => cellKey(r, c)));
+    coffeeSpillRef.current = nextSpills;
+    setCoffeeSpills(Array.from(nextSpills));
 
     for (let attempt = 0; attempt < 40; attempt++) {
       const g: Array<Array<Tile | null>> = Array.from({ length: GRID_SIZE }, () =>
@@ -1030,10 +1060,28 @@ export function MatchBoard({
     return 1;
   };
 
-  /** Melts an iced cell without destroying the drink inside */
+  /** Melts an iced cell (or cracks double-frost 2->1) without destroying the drink inside */
   const meltIceAt = (r: number, c: number): boolean => {
     const tile = gridRef.current[r]?.[c];
     if (!tile || !tile.iced) return false;
+    const key = cellKey(r, c);
+    const hp = iceHpRef.current.get(key) ?? 1;
+    if (hp > 1) {
+      iceHpRef.current.set(key, hp - 1);
+      scoreRef.current += 60;
+      sound.playIceMelt();
+      spawnBurst(r, c, ['#E6F9FF', '#9BE0FA', '#FFFFFF'], false);
+      spawnFlash(r, c, 0.16, '#9BE0FA');
+      spawnFloatText(r, c, 'CRACK!', '#D6F5FF');
+      tile.icedShake = true;
+      scheduleTrackedTimeout(() => {
+        tile.icedShake = false;
+        syncTiles();
+      }, 260);
+      return true;
+    }
+
+    iceHpRef.current.delete(key);
     tile.iced = false;
     recordTarget('ice', r, c);
     scoreRef.current += 120;
@@ -1041,6 +1089,19 @@ export function MatchBoard({
     spawnBurst(r, c, ['#E6F9FF', '#9BE0FA', '#FFFFFF'], true);
     spawnFlash(r, c, 0.2, '#9BE0FA');
     spawnFloatText(r, c, 'ICE!', '#BCEFFF');
+    return true;
+  };
+
+  /** Cleans a sticky coffee spill cell cleanly with a warm amber burst */
+  const cleanSpillAt = (r: number, c: number): boolean => {
+    const key = cellKey(r, c);
+    if (!coffeeSpillRef.current.has(key)) return false;
+    coffeeSpillRef.current.delete(key);
+    setCoffeeSpills(Array.from(coffeeSpillRef.current));
+    scoreRef.current += 80;
+    spawnBurst(r, c, ['#B45309', '#F59E0B', '#FDE68A'], true);
+    spawnFlash(r, c, 0.18, '#F59E0B');
+    spawnFloatText(r, c, 'CLEANED!', '#FDE68A');
     return true;
   };
 
@@ -1208,6 +1269,7 @@ export function MatchBoard({
       const [r, c] = key.split(',').map(Number);
       const tile = gridRef.current[r]?.[c];
       if (!tile || tile.iced) return;
+      cleanSpillAt(r, c);
       poppedCount++;
       avgR += r;
       avgC += c;
@@ -1240,10 +1302,19 @@ export function MatchBoard({
       const centerR = avgR / poppedCount;
       const centerC = avgC / poppedCount;
       const scoreBonusPct = cafeStatsRef.current?.scoreBonusPct ?? 0;
-      const pts = Math.round(
-        poppedCount * 60 * (1 + (comboMultiplier - 1) * 0.45) * (1 + scoreBonusPct / 100)
-      );
+      const basePts = poppedCount * 60 * (1 + (comboMultiplier - 1) * 0.45);
+      const pts = Math.round(basePts * (1 + scoreBonusPct / 100));
       scoreRef.current += pts;
+
+      if (scoreBonusPct > 0) {
+        const extraPts = Math.max(0, pts - Math.round(basePts));
+        if (extraPts > 0) {
+          const petShare = Math.min(1, Math.max(0, petScoreBonusPctRef.current / scoreBonusPct));
+          const petPts = Math.round(extraPts * petShare);
+          petBonusPointsRef.current += petPts;
+          decorBonusPointsRef.current += extraPts - petPts;
+        }
+      }
 
       if (fsmRef.current !== 'BONUS_RUSH') {
         const gain = computeBrewChargeGain(
@@ -1353,6 +1424,14 @@ export function MatchBoard({
         if (tile) {
           tile.popping = false;
           if (r !== writeRow) {
+            if (tile.iced) {
+              const oldKey = cellKey(r, c);
+              const hp = iceHpRef.current.get(oldKey);
+              if (hp !== undefined) {
+                iceHpRef.current.delete(oldKey);
+                iceHpRef.current.set(cellKey(writeRow, c), hp);
+              }
+            }
             gridRef.current[writeRow][c] = tile;
             gridRef.current[r][c] = null;
             tile.row = writeRow;
@@ -1440,6 +1519,7 @@ export function MatchBoard({
         for (const cl of clusters) {
           cl.cells.forEach((cell) => {
             clearSet.add(cellKey(cell.r, cell.c));
+            cleanSpillAt(cell.r, cell.c);
 
             const neighbors = [
               [cell.r - 1, cell.c],
@@ -1449,6 +1529,7 @@ export function MatchBoard({
             ];
             for (const [nr, nc] of neighbors) {
               if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) continue;
+              cleanSpillAt(nr, nc);
               const nKey = cellKey(nr, nc);
               if (adjacentMelted.has(nKey)) continue;
               if (gridRef.current[nr][nc]?.iced) {
@@ -1597,6 +1678,10 @@ export function MatchBoard({
       stars: finalStars,
       movesRemaining: startingMoves,
       bonusPoints,
+      decorBonusPoints: decorBonusPointsRef.current,
+      autoBrewBonusPoints: autoBrewBonusPointsRef.current,
+      petBonusPoints: petBonusPointsRef.current,
+      bonusMovesGranted: bonusMovesGrantedRef.current,
     });
   };
 
@@ -1681,6 +1766,10 @@ export function MatchBoard({
         stars: 0,
         movesRemaining: 0,
         bonusPoints: 0,
+        decorBonusPoints: decorBonusPointsRef.current,
+        autoBrewBonusPoints: autoBrewBonusPointsRef.current,
+        petBonusPoints: petBonusPointsRef.current,
+        bonusMovesGranted: bonusMovesGrantedRef.current,
       });
       return;
     }
@@ -1714,7 +1803,9 @@ export function MatchBoard({
             recordTarget(pourDrink, 3, 3);
           }
           onDrinksMatchedRef.current?.({ [pourDrink]: tier.cupsPoured });
-          scoreRef.current += tier.cupsPoured * 90;
+          const pourPts = tier.cupsPoured * 90;
+          scoreRef.current += pourPts;
+          autoBrewBonusPointsRef.current += pourPts;
           spawnBurst(3, 3, DRINKS[pourDrink].particleColors, true);
           spawnFloatText(3, 3, `AUTO-BREW +${tier.cupsPoured}!`, '#FFE07D');
           sound.playDecorEquip();
@@ -2084,7 +2175,12 @@ export function MatchBoard({
     clearAllTrackedTimers();
 
     scoreRef.current = 0;
-    movesRef.current = level.moves + (cafeStatsRef.current?.bonusMoves ?? 0);
+    const bonusMoves = cafeStatsRef.current?.bonusMoves ?? 0;
+    movesRef.current = level.moves + bonusMoves;
+    decorBonusPointsRef.current = 0;
+    autoBrewBonusPointsRef.current = 0;
+    petBonusPointsRef.current = 0;
+    bonusMovesGrantedRef.current = bonusMoves;
     targetsRef.current = {};
     Object.keys(level.targets).forEach((k) => {
       targetsRef.current[k as TargetKey] = 0;
@@ -2415,7 +2511,7 @@ export function MatchBoard({
               .join(' ');
 
             const yRows = tile.row - (tile.spawnOffsetRows ?? 0);
-            const drinkMeta = getDrinkMetaForLevel(level.id, tile.type);
+            const drinkMeta = getDrinkMetaForLevel(level.id, tile.type, level.drinkSet);
             const imgSrc =
               tile.special === 'golden'
                 ? GOLDEN_BEAN_DATA_URI
@@ -2424,6 +2520,9 @@ export function MatchBoard({
               tile.special === 'golden'
                 ? 'Golden Roast Bean'
                 : drinkMeta.name;
+            const iceHp = tile.iced
+              ? (iceHpRef.current.get(cellKey(tile.row, tile.col)) ?? 1)
+              : 0;
 
             const baseTransform = `translate3d(${tile.col * 100}%, ${yRows * 100}%, 0)`;
             const fullTransform = isDragging
@@ -2438,6 +2537,7 @@ export function MatchBoard({
                 data-tile-type={tile.type}
                 data-tile-special={tile.special}
                 data-tile-iced={tile.iced ? '1' : '0'}
+                data-ice-hp={iceHp > 0 ? String(iceHp) : undefined}
                 className={classes}
                 style={{
                   transform: fullTransform,
@@ -2461,8 +2561,30 @@ export function MatchBoard({
                       )}
                     </div>
                   )}
-                  {tile.iced && <div className="bc-ice-overlay" />}
+                  {tile.iced && (
+                    <div
+                      className={`bc-ice-overlay${iceHp >= 2 ? ' bc-ice-double' : ''}`}
+                    />
+                  )}
                 </div>
+              </div>
+            );
+          })}
+
+          {/* Sticky Coffee Spill Overlays (cleared by matching on or adjacent to them) */}
+          {coffeeSpills.map((key) => {
+            const [sr, sc] = key.split(',').map(Number);
+            return (
+              <div
+                key={`spill-${key}`}
+                data-coffee-spill={key}
+                className="bc-coffee-spill"
+                style={{
+                  top: `${(sr / GRID_SIZE) * 100}%`,
+                  left: `${(sc / GRID_SIZE) * 100}%`,
+                }}
+              >
+                <div className="bc-coffee-spill-inner" />
               </div>
             );
           })}

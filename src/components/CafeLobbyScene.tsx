@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from 'react';
+import type { PetId } from '../data/petCatalog';
 import type { DecorStats } from '../game/decorStats';
 import type { CafeLayout, DecorCategory, NpcSignal, ThemeName } from '../types/game';
 import {
@@ -7,6 +8,7 @@ import {
   type CustomerStageLayout,
   type MatchedDrinkBatchEvent,
 } from './CafeCustomers';
+import { CafePet } from './CafePet';
 
 export interface CafeLobbySceneProps {
   layout: CafeLayout;
@@ -36,6 +38,14 @@ export interface CafeLobbySceneProps {
   npcSignal?: NpcSignal | null;
   goldenTipActive?: boolean;
   levelId?: number;
+  /** Pet companion props */
+  activePetId?: PetId | null;
+  petOutfitId?: string | null;
+  petAccessoryId?: string | null;
+  petBedId?: string | null;
+  petMoodActive?: boolean;
+  petCelebrateSeq?: number;
+  onClickPet?: () => void;
 }
 
 const WINDOW_SKY_PALETTES: Record<ThemeName, [string, string, string]> = {
@@ -82,9 +92,17 @@ export function CafeLobbyScene({
   npcSignal = null,
   goldenTipActive = false,
   levelId,
+  activePetId = null,
+  petOutfitId = null,
+  petAccessoryId = null,
+  petBedId = null,
+  petMoodActive = false,
+  petCelebrateSeq = 0,
+  onClickPet,
 }: CafeLobbySceneProps) {
   const [hoveredSlot, setHoveredSlot] = useState<DecorCategory | null>(null);
   const [celebrating, setCelebrating] = useState(false);
+  const [petCelebrating, setPetCelebrating] = useState(false);
 
   // Scoped SVG <defs> IDs guarantee zero duplicate IDs in the DOM
   const rawUid = useId();
@@ -97,6 +115,13 @@ export function CafeLobbyScene({
     const timer = window.setTimeout(() => setCelebrating(false), 680);
     return () => window.clearTimeout(timer);
   }, [reactionSeq]);
+
+  useEffect(() => {
+    if (petCelebrateSeq <= 0) return;
+    setPetCelebrating(true);
+    const timer = window.setTimeout(() => setPetCelebrating(false), 760);
+    return () => window.clearTimeout(timer);
+  }, [petCelebrateSeq]);
 
   const cafeTitle = `${playerName}'s Café`;
   const seatingOffsetX =
@@ -213,6 +238,12 @@ export function CafeLobbyScene({
           <radialGradient id={id('celebrate-glow')} cx="50%" cy="46%" r="54%">
             <stop offset="0%" stopColor={reactionColor} stopOpacity="0.34" />
             <stop offset="100%" stopColor={reactionColor} stopOpacity="0" />
+          </radialGradient>
+
+          <radialGradient id={id('pet-celebrate-glow')} cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#FFE680" stopOpacity="0.72" />
+            <stop offset="55%" stopColor="#F6BD60" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="#F6BD60" stopOpacity="0" />
           </radialGradient>
         </defs>
 
@@ -672,6 +703,49 @@ export function CafeLobbyScene({
             levelId={levelId}
           />
         )}
+
+        {/* ==================== CAFÉ PET COMPANION ==================== */}
+        <CafePet
+          activePetId={activePetId}
+          outfitId={petOutfitId}
+          accessoryId={petAccessoryId}
+          bedId={petBedId}
+          moodActive={petMoodActive}
+          reactionSeq={reactionSeq}
+          celebrateSeq={petCelebrateSeq}
+          compactMode={compactMode}
+          stageLayout={stageLayout}
+          onClickPet={interactive ? onClickPet : undefined}
+        />
+
+        {petCelebrating && activePetId && (() => {
+          const cx = stageLayout === 'strip' ? 412 : stageLayout === 'backdrop' ? 718 : 724;
+          const cy = 332;
+          return (
+            <g pointerEvents="none" data-testid="pet-celebrate-burst">
+              <circle cx={cx} cy={cy} r="54" fill={`url(#${id('pet-celebrate-glow')})`} />
+              <circle
+                cx={cx}
+                cy={cy}
+                r="38"
+                fill="none"
+                stroke="#FFE07D"
+                strokeWidth="3"
+                className="bc-pet-celebrate-ring"
+              />
+              <g className="bc-pet-burst">
+                <path
+                  d={`M${cx - 26} ${cy - 22} L${cx - 24} ${cy - 17} L${cx - 19} ${cy - 15} L${cx - 24} ${cy - 13} L${cx - 26} ${cy - 8} L${cx - 28} ${cy - 13} L${cx - 33} ${cy - 15} L${cx - 28} ${cy - 17} Z`}
+                  fill="#FFE680"
+                />
+                <path
+                  d={`M${cx + 26} ${cy - 26} L${cx + 28} ${cy - 21} L${cx + 33} ${cy - 19} L${cx + 28} ${cy - 17} L${cx + 26} ${cy - 12} L${cx + 24} ${cy - 17} L${cx + 19} ${cy - 19} L${cx + 24} ${cy - 21} Z`}
+                  fill="#FFF2B2"
+                />
+              </g>
+            </g>
+          );
+        })()}
 
         {/* Theme atmospheric color wash + live match celebration shimmer */}
         {theme !== 'lobby' && (
