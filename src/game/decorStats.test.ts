@@ -5,12 +5,14 @@ import {
   DRINK_TYPES,
   DRINKS,
   GOLDEN_BEAN_SVG,
+  ICE_ICON_DATA_URI,
   ICE_ICON_SVG,
 } from '../data/drinks';
 import {
   DRINK_SETS,
   getDrinkMetaForLevel,
   getDrinkSetIdForLevel,
+  getTargetIconDataUriForLevel,
   type DrinkSetId,
 } from '../data/drinkSets';
 import { LEVELS } from '../data/levels';
@@ -75,7 +77,18 @@ test('computeActiveCafeStats aggregates equipped items, collection bonus, autoBr
   assert.equal(stats.brewChargePct, 35 + 18 + 10);
   assert.equal(stats.patienceBonusSec, 9);
   assert.equal(stats.bonusMoves, 4);
-  assert.ok(formatDecorStatChips(stats).length === 5);
+  const chips = formatDecorStatChips(stats);
+  assert.deepEqual(chips, [
+    'Higher Score',
+    'Bigger Tips',
+    'Faster Pot',
+    'Longer Patience',
+    '+4 Moves',
+  ]);
+  for (const chip of chips) {
+    assert.equal(chip.includes('%'), false, `Unexpected % character in chip: ${chip}`);
+  }
+  assert.deepEqual(formatDecorStatChips({ bonusMoves: 1 }), ['+1 Move']);
 });
 
 test('AUTO_BREW_TIERS and shouldTriggerAutoBrew follow Lv 0-3 progression', () => {
@@ -171,15 +184,25 @@ test('parameterized customerOrders support patienceBonusSec, tipBonusPct, and go
   assert.equal(boostedTip.bonusScore, 1200);
 });
 
-test('drinkSets maps levels 1-20 to 5 eras with all 6 DrinkType keys and globally unique SVG IDs', () => {
+test('getDrinkMetaForLevel returns classic DRINKS across levels 1-20 while DRINK_SETS keeps globally unique SVG IDs', () => {
   const erasSeen = new Set<DrinkSetId>();
   for (const lvl of LEVELS) {
     const era = getDrinkSetIdForLevel(lvl.id, lvl.drinkSet);
     erasSeen.add(era);
+    assert.equal(getTargetIconDataUriForLevel(lvl.id, 'ice', lvl.drinkSet), ICE_ICON_DATA_URI);
     for (const drink of DRINK_TYPES) {
       const meta = getDrinkMetaForLevel(lvl.id, drink, lvl.drinkSet);
-      assert.equal(meta.type, drink);
-      assert.ok(meta.dataUri.startsWith('data:image/svg+xml;charset=utf-8,'));
+      assert.equal(meta, DRINKS[drink]);
+      assert.equal(meta.dataUri, DRINKS[drink].dataUri);
+      assert.equal(
+        getTargetIconDataUriForLevel(lvl.id, drink, lvl.drinkSet),
+        DRINKS[drink].dataUri
+      );
+      assert.equal(getDrinkMetaForLevel(lvl.id, drink, 'midnight'), DRINKS[drink]);
+      assert.equal(
+        getTargetIconDataUriForLevel(lvl.id, drink, 'midnight'),
+        DRINKS[drink].dataUri
+      );
     }
   }
   assert.equal(erasSeen.size, 5);

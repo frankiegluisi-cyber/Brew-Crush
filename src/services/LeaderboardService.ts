@@ -19,6 +19,10 @@ import {
   type PetId,
 } from '../data/petCatalog';
 import {
+  getSatisfactionItemById,
+  isValidSatisfactionItemId,
+} from '../data/satisfactionCatalog';
+import {
   getAbilityById,
   getAutoBrewTier,
   getAutoBrewTotalCost,
@@ -114,6 +118,9 @@ export function createDefaultSave(): SaveData {
     petMoodShift: 0,
     dailyRushSeed: '',
     bestDailyScore: 0,
+    satisfactionHearts: 0,
+    ownedSatisfactionIds: [],
+    equippedSatisfactionIds: [],
   };
 }
 
@@ -267,6 +274,31 @@ export function sanitizeSave(raw: unknown): SaveData {
     ? Math.max(0, Math.floor(rawBestDaily))
     : 0;
 
+  const rawSatisfactionHearts = Number(obj.satisfactionHearts);
+  const satisfactionHearts = Number.isFinite(rawSatisfactionHearts)
+    ? Math.max(0, Math.floor(rawSatisfactionHearts))
+    : 0;
+
+  const ownedSatisfactionSet = new Set<string>();
+  if (Array.isArray(obj.ownedSatisfactionIds)) {
+    for (const id of obj.ownedSatisfactionIds) {
+      if (typeof id === 'string' && isValidSatisfactionItemId(id)) {
+        ownedSatisfactionSet.add(id);
+      }
+    }
+  }
+  const ownedSatisfactionIds = Array.from(ownedSatisfactionSet);
+
+  const equippedSatisfactionSet = new Set<string>();
+  if (Array.isArray(obj.equippedSatisfactionIds)) {
+    for (const id of obj.equippedSatisfactionIds) {
+      if (typeof id === 'string' && ownedSatisfactionSet.has(id)) {
+        equippedSatisfactionSet.add(id);
+      }
+    }
+  }
+  const equippedSatisfactionIds = Array.from(equippedSatisfactionSet);
+
   return {
     version: 2,
     playerName,
@@ -286,6 +318,9 @@ export function sanitizeSave(raw: unknown): SaveData {
     petMoodShift,
     dailyRushSeed,
     bestDailyScore,
+    satisfactionHearts,
+    ownedSatisfactionIds,
+    equippedSatisfactionIds,
   };
 }
 
@@ -687,6 +722,80 @@ export const LeaderboardService = {
     };
     this.save(nextSave);
     return { nextSave, isNewBestDaily };
+  },
+
+  awardSatisfactionHearts(data: SaveData, amount: number): SaveData {
+    const num = Number(amount);
+    const delta = Number.isFinite(num) ? Math.max(0, Math.floor(num)) : 0;
+    if (delta <= 0) return data;
+    const current = Math.max(0, Math.floor(Number(data.satisfactionHearts) || 0));
+    const nextSave: SaveData = {
+      ...data,
+      satisfactionHearts: current + delta,
+    };
+    this.save(nextSave);
+    return nextSave;
+  },
+
+  purchaseOrToggleSatisfactionItem(
+    data: SaveData,
+    itemId: string
+  ): {
+    ok: boolean;
+    action?: 'unlocked' | 'placed' | 'removed';
+    reason?: string;
+    nextSave: SaveData;
+  } {
+    const item = getSatisfactionItemById(itemId);
+    if (!item) {
+      return { ok: false, reason: 'Guest Love item not found.', nextSave: data };
+    }
+
+    const owned = Array.from(new Set(data.ownedSatisfactionIds ?? []));
+    const equipped = Array.from(new Set(data.equippedSatisfactionIds ?? []));
+
+    if (owned.includes(item.id)) {
+      const isEquipped = equipped.includes(item.id);
+      const nextEquipped = isEquipped
+        ? equipped.filter((id) => id !== item.id)
+        : [...equipped, item.id];
+      const nextSave: SaveData = {
+        ...data,
+        ownedSatisfactionIds: owned,
+        equippedSatisfactionIds: nextEquipped,
+      };
+      this.save(nextSave);
+      return {
+        ok: true,
+        action: isEquipped ? 'removed' : 'placed',
+        nextSave,
+      };
+    }
+
+    const currentHearts = Math.max(0, Math.floor(Number(data.satisfactionHearts) || 0));
+    if (currentHearts < item.cost) {
+      const needed = item.cost - currentHearts;
+      return {
+        ok: false,
+        reason: `Need ${needed} more Guest Love Heart${needed === 1 ? '' : 's'} to unlock ${item.name}.`,
+        nextSave: data,
+      };
+    }
+
+    const nextSave: SaveData = {
+      ...data,
+      satisfactionHearts: currentHearts - item.cost,
+      ownedSatisfactionIds: [...owned, item.id],
+      equippedSatisfactionIds: equipped.includes(item.id)
+        ? equipped
+        : [...equipped, item.id],
+    };
+    this.save(nextSave);
+    return {
+      ok: true,
+      action: 'unlocked',
+      nextSave,
+    };
   },
 
   resetDecor(data: SaveData): SaveData {

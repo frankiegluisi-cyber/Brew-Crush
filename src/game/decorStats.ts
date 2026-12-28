@@ -61,10 +61,10 @@ export function getDecorStats(id: string): DecorStats {
 
 export function formatDecorStatChips(stats: Partial<DecorStats>): string[] {
   const chips: string[] = [];
-  if (stats.scoreBonusPct) chips.push(`+${stats.scoreBonusPct}% Score`);
-  if (stats.tipBonusPct) chips.push(`+${stats.tipBonusPct}% Tips`);
-  if (stats.brewChargePct) chips.push(`+${stats.brewChargePct}% Brew`);
-  if (stats.patienceBonusSec) chips.push(`+${stats.patienceBonusSec}s Patience`);
+  if (stats.scoreBonusPct) chips.push('Higher Score');
+  if (stats.tipBonusPct) chips.push('Bigger Tips');
+  if (stats.brewChargePct) chips.push('Faster Pot');
+  if (stats.patienceBonusSec) chips.push('Longer Patience');
   if (stats.bonusMoves) {
     chips.push(`+${stats.bonusMoves} Move${stats.bonusMoves === 1 ? '' : 's'}`);
   }

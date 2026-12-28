@@ -133,6 +133,9 @@ export interface SaveData {
   petMoodShift?: number;
   dailyRushSeed?: string;
   bestDailyScore?: number;
+  satisfactionHearts?: number;
+  ownedSatisfactionIds?: string[];
+  equippedSatisfactionIds?: string[];
 }
 
 export interface NpcSignal {

@@ -1,5 +1,18 @@
 import { useState } from 'react';
-import { Check, Coffee, Heart, Lock, PawPrint, RotateCcw, Sparkles, Star, Zap } from 'lucide-react';
+import {
+  Armchair,
+  Check,
+  Coffee,
+  Heart,
+  Lamp,
+  Layers,
+  Lock,
+  PawPrint,
+  RotateCcw,
+  Sparkles,
+  Star,
+  Zap,
+} from 'lucide-react';
 import {
   DECOR_CATEGORIES,
   getDecorByCategory,
@@ -18,6 +31,10 @@ import {
   type PetItem,
   type PetSpecies,
 } from '../data/petCatalog';
+import {
+  SATISFACTION_CATALOG,
+  type SatisfactionItem,
+} from '../data/satisfactionCatalog';
 import {
   BARISTA_ABILITIES,
   computeActiveCafeStats,
@@ -40,6 +57,15 @@ import type {
 } from '../types/game';
 import { CafeLobbyScene } from './CafeLobbyScene';
 
+export type ShopTab = DecorCategory | 'pet' | 'love';
+
+const TAB_SHORT_LABELS: Record<DecorCategory, string> = {
+  flooring: 'Floor',
+  espressoBar: 'Bar',
+  seating: 'Seating',
+  wallDecor: 'Walls',
+};
+
 interface DecoratorShopProps {
   layout: CafeLayout;
   ownedDecorIds: string[];
@@ -50,7 +76,7 @@ interface DecoratorShopProps {
   autoBrewLevel: number;
   unlockedAbilityIds: string[];
   npcSignal?: NpcSignal | null;
-  initialCategory?: DecorCategory | 'pet';
+  initialCategory?: ShopTab;
   ownedPetIds?: string[];
   activePetId?: PetId | null;
   petOutfitId?: string | null;
@@ -58,6 +84,10 @@ interface DecoratorShopProps {
   petBedId?: string | null;
   petMoodShift?: number;
   petCelebrateSeq?: number;
+  satisfactionHearts?: number;
+  ownedSatisfactionIds?: string[];
+  equippedSatisfactionIds?: string[];
+  onSelectSatisfactionItem?: (itemId: string) => void;
   onSelectPetSpecies?: (petId: PetId) => void;
   onSelectPetItem?: (itemId: string) => void;
   onTriggerPetCheer?: () => void;
@@ -88,6 +118,10 @@ export function DecoratorShop({
   petBedId = DEFAULT_PET_BED_ID,
   petMoodShift = 0,
   petCelebrateSeq = 0,
+  satisfactionHearts = 0,
+  ownedSatisfactionIds = [],
+  equippedSatisfactionIds = [],
+  onSelectSatisfactionItem,
   onSelectPetSpecies,
   onSelectPetItem,
   onTriggerPetCheer,
@@ -99,27 +133,36 @@ export function DecoratorShop({
   onResetDecor,
   onBackToLobby,
 }: DecoratorShopProps) {
-  const [shopTab, setShopTab] = useState<DecorCategory | 'pet'>(initialCategory);
+  const [shopTab, setShopTab] = useState<ShopTab>(initialCategory);
   const [hoveredItem, setHoveredItem] = useState<DecorItem | null>(null);
   const [previewedItem, setPreviewedItem] = useState<DecorItem | null>(null);
   const [hoveredPetSpecies, setHoveredPetSpecies] = useState<PetSpecies | null>(null);
   const [previewedPetSpecies, setPreviewedPetSpecies] = useState<PetSpecies | null>(null);
   const [hoveredPetItem, setHoveredPetItem] = useState<PetItem | null>(null);
   const [previewedPetItem, setPreviewedPetItem] = useState<PetItem | null>(null);
+  const [hoveredLoveItem, setHoveredLoveItem] = useState<SatisfactionItem | null>(null);
+  const [previewedLoveItem, setPreviewedLoveItem] = useState<SatisfactionItem | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
 
-  const items = shopTab === 'pet' ? [] : getDecorByCategory(shopTab);
+  const items = shopTab === 'pet' || shopTab === 'love' ? [] : getDecorByCategory(shopTab);
   const ownedSet = new Set(ownedDecorIds);
   const ownedPetSet = new Set(ownedPetIds);
+  const ownedLoveSet = new Set(ownedSatisfactionIds);
+  const equippedLoveSet = new Set(equippedSatisfactionIds);
   const unlockedAbilitySet = new Set(unlockedAbilityIds);
   const activePreview = hoveredItem ?? previewedItem;
   const activePetSpeciesPreview = hoveredPetSpecies ?? previewedPetSpecies;
   const activePetItemPreview = hoveredPetItem ?? previewedPetItem;
+  const activeLovePreview = hoveredLoveItem ?? previewedLoveItem;
 
   // Live preview layout when hovering or tapping any item in the shop
   const displayLayout: CafeLayout = activePreview
     ? { ...layout, [activePreview.category]: activePreview.id }
     : layout;
+
+  const displayEquippedSatisfactionIds = activeLovePreview
+    ? Array.from(new Set([...equippedSatisfactionIds, activeLovePreview.id]))
+    : equippedSatisfactionIds;
 
   const statsPetId: PetId | null = activePetSpeciesPreview?.id ?? activePetId ?? null;
   const visualPreviewPetId: PetId | null =
@@ -152,6 +195,7 @@ export function DecoratorShop({
     autoBrewLevel,
     petBonus
   );
+  const activeBoostChips = formatDecorStatChips(activeStats);
   const currentAutoBrew = getAutoBrewTier(autoBrewLevel);
   const nextAutoBrew =
     autoBrewLevel < MAX_AUTO_BREW_LEVEL
@@ -162,6 +206,7 @@ export function DecoratorShop({
     activePreview?.name ??
     activePetSpeciesPreview?.name ??
     activePetItemPreview?.name ??
+    activeLovePreview?.name ??
     null;
 
   return (
@@ -177,15 +222,26 @@ export function DecoratorShop({
           </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="flex items-center gap-2 text-sm text-amber-100/90">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/5 border border-amber-200/15 text-sm text-amber-100/90">
             <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
             <span className="font-mono-num font-bold text-amber-300 text-base">
               {availableStars}
             </span>
-            <span className="text-amber-100/70">
+            <span className="text-amber-100/70 text-xs">
               available · {totalStarsEarned} earned · {spentStars} placed
             </span>
+          </div>
+
+          <div
+            data-testid="shop-hearts-balance"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-500/15 border border-rose-300/35 text-sm text-rose-100"
+          >
+            <Heart className="w-4 h-4 fill-rose-400 text-rose-300" />
+            <span className="font-mono-num font-bold text-rose-200 text-base">
+              {satisfactionHearts}
+            </span>
+            <span className="text-rose-100/75 text-xs font-medium">Hearts</span>
           </div>
 
           {spentStars > 0 && (
@@ -197,14 +253,14 @@ export function DecoratorShop({
                     onResetDecor();
                     setConfirmReset(false);
                   }}
-                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer transition-colors"
+                  className="min-h-[44px] px-3 py-1.5 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer transition-colors"
                 >
                   Confirm Refund ({spentStars} ★)
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmReset(false)}
-                  className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-amber-100 text-xs font-medium cursor-pointer transition-colors"
+                  className="min-h-[44px] px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/15 text-amber-100 text-xs font-medium cursor-pointer transition-colors"
                 >
                   Cancel
                 </button>
@@ -213,7 +269,7 @@ export function DecoratorShop({
               <button
                 type="button"
                 onClick={() => setConfirmReset(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-200/20 hover:border-amber-200/40 bg-white/5 text-amber-100/85 text-xs font-medium cursor-pointer transition-colors"
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-amber-200/20 hover:border-amber-200/40 bg-white/5 text-amber-100/85 text-xs font-medium cursor-pointer transition-colors"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 Refund Stars
@@ -224,7 +280,7 @@ export function DecoratorShop({
           <button
             type="button"
             onClick={onBackToLobby}
-            className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#1E120B] text-sm font-bold cursor-pointer transition-colors whitespace-nowrap"
+            className="min-h-[44px] px-4 py-2 rounded-full bg-amber-500 hover:bg-amber-400 text-[#1E120B] text-sm font-bold cursor-pointer transition-colors whitespace-nowrap"
           >
             Done Decorating
           </button>
@@ -238,11 +294,12 @@ export function DecoratorShop({
           <CafeLobbyScene
             layout={displayLayout}
             playerName={playerName}
-            activeCategory={shopTab === 'pet' ? null : shopTab}
+            activeCategory={shopTab === 'pet' || shopTab === 'love' ? null : shopTab}
             interactive
             onSelectSlot={(slot) => {
               setShopTab(slot);
               setPreviewedItem(null);
+              setPreviewedLoveItem(null);
             }}
             previewBadge={combinedPreviewBadge}
             activeStats={activeStats}
@@ -254,39 +311,39 @@ export function DecoratorShop({
             petMoodActive={petBonus.petMoodActive}
             petCelebrateSeq={petCelebrateSeq}
             onClickPet={onTriggerPetCheer}
+            equippedSatisfactionIds={displayEquippedSatisfactionIds}
           />
 
           {/* Compact 1-Line Active Café Boosts Summary Bar */}
           <div
             data-testid="active-cafe-boosts"
-            className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-[#2A1B12]/90 border border-amber-300/20 text-xs"
+            className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-[#2A1B12]/90 border border-amber-300/20 text-xs"
           >
             <span className="font-semibold text-amber-200 whitespace-nowrap">
               Active Café Boosts:
             </span>
-            <div className="flex flex-wrap items-center gap-2 font-mono-num text-[11px] font-bold">
-              <span className="px-2 py-0.5 rounded-md bg-white/5 text-amber-200">
-                +{activeStats.scoreBonusPct}% Score
-              </span>
-              <span className="px-2 py-0.5 rounded-md bg-white/5 text-emerald-300">
-                +{activeStats.tipBonusPct}% Tips
-              </span>
-              <span className="px-2 py-0.5 rounded-md bg-white/5 text-sky-300">
-                +{activeStats.brewChargePct}% Brew
-              </span>
-              <span className="px-2 py-0.5 rounded-md bg-white/5 text-rose-200">
-                +{activeStats.patienceBonusSec}s Patience
-              </span>
-              <span className="px-2 py-0.5 rounded-md bg-white/5 text-amber-300">
-                +{activeStats.bonusMoves} Move{activeStats.bonusMoves === 1 ? '' : 's'}
-              </span>
-              <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-200 border border-amber-400/25">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+              {activeBoostChips.length > 0 ? (
+                activeBoostChips.map((chip) => (
+                  <span
+                    key={chip}
+                    className="px-2.5 py-0.5 rounded-full bg-white/8 text-amber-100 border border-amber-200/15"
+                  >
+                    {chip}
+                  </span>
+                ))
+              ) : (
+                <span className="px-2.5 py-0.5 rounded-full bg-white/5 text-amber-100/60">
+                  Starter Café
+                </span>
+              )}
+              <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-200 border border-amber-400/25">
                 Auto-Brew Lv {autoBrewLevel}
               </span>
               {petBonus.petMoodActive && (
                 <span
                   data-testid="pet-mood-badge"
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/20 text-rose-200 border border-rose-400/35"
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-200 border border-rose-400/35"
                 >
                   <Heart className="w-3 h-3 fill-rose-400 text-rose-300" />
                   Pet Mood Active
@@ -424,67 +481,232 @@ export function DecoratorShop({
 
         {/* Right: Categorized Catalog */}
         <div className="lg:col-span-5 flex flex-col gap-4">
-          {/* Category Tabs */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-2">
+          {/* Category Tabs (single-row horizontally scrollable pills) */}
+          <div
+            role="tablist"
+            aria-label="Shop categories"
+            className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1.5 snap-x"
+          >
             {DECOR_CATEGORIES.map((cat) => {
               const active = shopTab === cat.id;
+              const CatIcon =
+                cat.id === 'flooring'
+                  ? Layers
+                  : cat.id === 'espressoBar'
+                    ? Coffee
+                    : cat.id === 'seating'
+                      ? Armchair
+                      : Lamp;
               return (
                 <button
                   key={cat.id}
                   type="button"
-                  onClick={() => {
+                  role="tab"
+                  aria-selected={active}
+                  onClick={(e) => {
                     setShopTab(cat.id);
                     setPreviewedItem(null);
                     setPreviewedPetSpecies(null);
                     setPreviewedPetItem(null);
+                    setPreviewedLoveItem(null);
+                    e.currentTarget.scrollIntoView({
+                      behavior: 'smooth',
+                      block: 'nearest',
+                      inline: 'nearest',
+                    });
                   }}
-                  className={`min-h-[44px] px-3 py-2.5 rounded-xl text-left border transition-colors cursor-pointer ${
+                  className={`relative min-h-[44px] shrink-0 snap-start inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
                     active
-                      ? 'bg-[#FAF3E6] text-[#1E120B] border-amber-300 shadow-md'
-                      : 'bg-[#251811]/85 text-amber-100/85 border-amber-200/15 hover:border-amber-200/35'
+                      ? 'bg-[#FAF3E6] text-[#1E120B] border-amber-400 shadow-md after:content-[""] after:absolute after:inset-x-3.5 after:bottom-1 after:border-b-[2.5px] after:border-amber-600'
+                      : 'bg-[#251811]/90 text-amber-100/85 border-amber-200/20 hover:border-amber-200/45'
                   }`}
                 >
-                  <div className="text-sm font-bold leading-tight">{cat.label}</div>
-                  <div
-                    className={`text-[11px] mt-0.5 ${
-                      active ? 'text-[#5C4435]' : 'text-amber-100/55'
-                    }`}
-                  >
-                    {cat.slotHint}
-                  </div>
+                  <CatIcon className="w-4 h-4 shrink-0" />
+                  <span>{TAB_SHORT_LABELS[cat.id]}</span>
                 </button>
               );
             })}
 
             <button
               type="button"
+              role="tab"
+              aria-selected={shopTab === 'pet'}
               data-testid="shop-tab-pet"
-              onClick={() => {
+              onClick={(e) => {
                 setShopTab('pet');
                 setPreviewedItem(null);
+                setPreviewedLoveItem(null);
+                e.currentTarget.scrollIntoView({
+                  behavior: 'smooth',
+                  block: 'nearest',
+                  inline: 'nearest',
+                });
               }}
-              className={`min-h-[44px] px-3 py-2.5 rounded-xl text-left border transition-colors cursor-pointer col-span-2 sm:col-span-1 lg:col-span-2 ${
+              className={`relative min-h-[44px] shrink-0 snap-start inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
                 shopTab === 'pet'
-                  ? 'bg-[#FAF3E6] text-[#1E120B] border-amber-300 shadow-md'
-                  : 'bg-[#251811]/85 text-amber-100/85 border-amber-200/15 hover:border-amber-200/35'
+                  ? 'bg-[#FAF3E6] text-[#1E120B] border-amber-400 shadow-md after:content-[""] after:absolute after:inset-x-3.5 after:bottom-1 after:border-b-[2.5px] after:border-amber-600'
+                  : 'bg-[#251811]/90 text-amber-100/85 border-amber-200/20 hover:border-amber-200/45'
               }`}
             >
-              <div className="flex items-center gap-1.5 text-sm font-bold leading-tight">
-                <PawPrint className="w-4 h-4 shrink-0" />
-                <span>Café Pet</span>
-              </div>
-              <div
-                className={`text-[11px] mt-0.5 ${
-                  shopTab === 'pet' ? 'text-[#5C4435]' : 'text-amber-100/55'
-                }`}
-              >
-                Companion, Outfits &amp; Beds
-              </div>
+              <PawPrint className="w-4 h-4 shrink-0" />
+              <span>Pet</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={shopTab === 'love'}
+              data-testid="shop-tab-love"
+              onClick={(e) => {
+                setShopTab('love');
+                setPreviewedItem(null);
+                setPreviewedPetSpecies(null);
+                setPreviewedPetItem(null);
+                e.currentTarget.scrollIntoView({
+                  behavior: 'smooth',
+                  block: 'nearest',
+                  inline: 'nearest',
+                });
+              }}
+              className={`relative min-h-[44px] shrink-0 snap-start inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                shopTab === 'love'
+                  ? 'bg-rose-100 text-[#3B1221] border-rose-400 shadow-md after:content-[""] after:absolute after:inset-x-3.5 after:bottom-1 after:border-b-[2.5px] after:border-rose-500'
+                  : 'bg-[#2E181E]/90 text-rose-100 border-rose-300/30 hover:border-rose-300/60'
+              }`}
+            >
+              <Heart className={`w-4 h-4 shrink-0 ${shopTab === 'love' ? 'fill-rose-500 text-rose-500' : 'fill-rose-400 text-rose-300'}`} />
+              <span>Guest Love</span>
             </button>
           </div>
 
-          {/* Item Cards / Pet Companion Studio */}
-          {shopTab === 'pet' ? (
+          {/* Item Cards / Pet Companion Studio / Guest Love Exclusives */}
+          {shopTab === 'love' ? (
+            <div className="flex flex-col gap-3" data-testid="love-shop-panel">
+              <div className="p-3.5 rounded-2xl bg-[#2E181E]/92 border border-rose-300/30 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-rose-200">
+                    <Heart className="w-3.5 h-3.5 fill-rose-400 text-rose-300" />
+                    <span>Guest Love Exclusives</span>
+                  </div>
+                  <p className="text-xs text-rose-100/80 mt-1 leading-snug">
+                    Fulfill customer orders to earn +1 Heart (+2 for Golden Tips). Spent only here—never uses Stars!
+                  </p>
+                </div>
+                <div className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-rose-500/20 border border-rose-300/40 text-rose-100 font-mono-num text-sm font-extrabold">
+                  <Heart className="w-4 h-4 fill-rose-400 text-rose-300" />
+                  <span>{satisfactionHearts} ♥</span>
+                </div>
+              </div>
+
+              {SATISFACTION_CATALOG.map((item) => {
+                const owned = ownedLoveSet.has(item.id);
+                const equipped = equippedLoveSet.has(item.id);
+                const isPreviewing = previewedLoveItem?.id === item.id;
+                const canAfford = satisfactionHearts >= item.cost;
+
+                return (
+                  <div
+                    key={item.id}
+                    data-satisfaction-card={item.id}
+                    onMouseEnter={() => setHoveredLoveItem(item)}
+                    onMouseLeave={() => setHoveredLoveItem(null)}
+                    onClick={() =>
+                      setPreviewedLoveItem((cur) => (cur?.id === item.id ? null : item))
+                    }
+                    className={`p-3.5 rounded-2xl border transition-all flex items-center justify-between gap-3 cursor-pointer ${
+                      equipped
+                        ? 'bg-[#2C1C1B] border-emerald-400/60 shadow-lg'
+                        : isPreviewing
+                          ? 'bg-[#331C22] border-rose-300/80 ring-1 ring-rose-300/50'
+                          : 'bg-[#23160F]/90 border-rose-200/18 hover:border-rose-300/45'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className="w-12 h-12 rounded-2xl shrink-0 border border-white/15 relative overflow-hidden shadow-inner"
+                        style={{
+                          background: `linear-gradient(135deg, ${item.swatchPrimary} 0%, ${item.swatchPrimary} 55%, ${item.swatchSecondary} 55%, ${item.swatchSecondary} 100%)`,
+                        }}
+                      >
+                        <span
+                          className="absolute bottom-1.5 right-1.5 w-3.5 h-3.5 rounded-full border border-black/30"
+                          style={{ backgroundColor: item.swatchAccent }}
+                        />
+                      </div>
+
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <h3 className="font-display font-bold text-sm sm:text-base text-[#FAF3E6] truncate">
+                            {item.name}
+                          </h3>
+                          <span className="px-2 py-0.5 rounded-full bg-rose-400/15 border border-rose-300/25 text-[10px] font-bold text-rose-200">
+                            {item.placementHint}
+                          </span>
+                          {owned && !equipped && (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-300/15 border border-amber-200/25 text-[10px] font-bold text-amber-200">
+                              Unlocked
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-amber-100/70 leading-snug mt-0.5">
+                          {item.description}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
+                      {equipped ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPreviewedLoveItem(null);
+                            onSelectSatisfactionItem?.(item.id);
+                          }}
+                          aria-label={`Remove ${item.name}`}
+                          className="min-h-[44px] inline-flex items-center gap-1 px-3.5 py-2 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 text-xs font-bold cursor-pointer transition-colors whitespace-nowrap"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          Placed
+                        </button>
+                      ) : owned ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPreviewedLoveItem(null);
+                            onSelectSatisfactionItem?.(item.id);
+                          }}
+                          className="min-h-[44px] px-4 py-2 rounded-full bg-[#FAF3E6] hover:bg-rose-100 text-[#2B121B] text-xs font-bold cursor-pointer transition-colors whitespace-nowrap"
+                        >
+                          Place
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!canAfford}
+                          onClick={() => {
+                            setPreviewedLoveItem(null);
+                            onSelectSatisfactionItem?.(item.id);
+                          }}
+                          className={`min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold transition-colors whitespace-nowrap ${
+                            canAfford
+                              ? 'bg-rose-400 hover:bg-rose-300 text-[#290D16] cursor-pointer'
+                              : 'bg-white/5 text-rose-100/40 border border-white/10 cursor-not-allowed'
+                          }`}
+                        >
+                          {canAfford ? (
+                            <Heart className="w-3.5 h-3.5 fill-current" />
+                          ) : (
+                            <Lock className="w-3.5 h-3.5" />
+                          )}
+                          <span className="font-mono-num">Unlock {item.cost} ♥</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : shopTab === 'pet' ? (
             <div className="flex flex-col gap-4" data-testid="pet-shop-panel">
               {/* Pet Treat / Cheer Card */}
               <div className="p-3.5 rounded-xl bg-[#2A1A12]/95 border border-rose-300/25 flex flex-wrap items-center justify-between gap-3">

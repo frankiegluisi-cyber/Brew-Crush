@@ -210,50 +210,52 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1.8px solid rgba(255, 240, 215, 0.26);
+  border: 2px solid rgba(255, 246, 232, 0.44);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.3),
-    inset 0 -2px 6px rgba(0, 0, 0, 0.34),
-    0 2px 5px rgba(0, 0, 0, 0.38);
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    inset 0 -2px 6px rgba(0, 0, 0, 0.28),
+    0 0 0 1px rgba(18, 9, 4, 0.45),
+    0 2px 6px rgba(0, 0, 0, 0.42);
   transition: transform 0.14s cubic-bezier(0.16, 1, 0.3, 1), filter 0.14s ease, box-shadow 0.14s ease;
 }
 
 /* Color-coded translucent high-contrast backing cards per drink palette */
 .bc-tile.drink-matcha .bc-tile-inner {
-  background: linear-gradient(155deg, rgba(64, 206, 122, 0.34), rgba(20, 82, 46, 0.56));
-  border-color: rgba(110, 238, 158, 0.72);
+  background: linear-gradient(155deg, rgba(96, 232, 148, 0.46), rgba(28, 108, 60, 0.64));
+  border-color: rgba(140, 248, 180, 0.9);
 }
 
 .bc-tile.drink-caramel .bc-tile-inner {
-  background: linear-gradient(155deg, rgba(250, 190, 96, 0.36), rgba(142, 74, 16, 0.58));
-  border-color: rgba(252, 204, 118, 0.78);
+  background: linear-gradient(155deg, rgba(255, 208, 122, 0.48), rgba(164, 88, 22, 0.64));
+  border-color: rgba(255, 220, 146, 0.92);
 }
 
 .bc-tile.drink-berry .bc-tile-inner {
-  background: linear-gradient(155deg, rgba(255, 108, 156, 0.36), rgba(132, 16, 54, 0.58));
-  border-color: rgba(255, 144, 180, 0.78);
+  background: linear-gradient(155deg, rgba(255, 134, 174, 0.48), rgba(154, 24, 68, 0.64));
+  border-color: rgba(255, 170, 200, 0.92);
 }
 
 .bc-tile.drink-coldbrew .bc-tile-inner {
-  background: linear-gradient(155deg, rgba(214, 174, 130, 0.36), rgba(76, 44, 26, 0.66));
-  border-color: rgba(235, 202, 162, 0.8);
+  background: linear-gradient(155deg, rgba(232, 196, 152, 0.48), rgba(98, 58, 34, 0.7));
+  border-color: rgba(246, 220, 186, 0.92);
 }
 
 .bc-tile.drink-pumpkin .bc-tile-inner {
-  background: linear-gradient(155deg, rgba(255, 146, 62, 0.38), rgba(154, 58, 10, 0.6));
-  border-color: rgba(255, 174, 98, 0.8);
+  background: linear-gradient(155deg, rgba(255, 168, 86, 0.5), rgba(176, 70, 16, 0.66));
+  border-color: rgba(255, 194, 126, 0.92);
 }
 
 .bc-tile.drink-vanilla .bc-tile-inner {
-  background: linear-gradient(155deg, rgba(132, 204, 255, 0.36), rgba(32, 92, 152, 0.58));
-  border-color: rgba(164, 222, 255, 0.8);
+  background: linear-gradient(155deg, rgba(160, 220, 255, 0.48), rgba(44, 114, 182, 0.64));
+  border-color: rgba(190, 234, 255, 0.92);
 }
 
 .bc-tile.special-golden .bc-tile-inner {
-  background: radial-gradient(circle, rgba(255, 236, 150, 0.5), rgba(186, 110, 14, 0.62));
+  background: radial-gradient(circle, rgba(255, 236, 150, 0.56), rgba(196, 116, 16, 0.68));
   border-color: #ffe58a;
   box-shadow:
-    inset 0 0 12px rgba(255, 245, 190, 0.7),
+    inset 0 0 12px rgba(255, 245, 190, 0.72),
+    0 0 0 1px rgba(18, 9, 4, 0.45),
     0 0 14px rgba(246, 189, 96, 0.78);
 }
 
@@ -264,7 +266,7 @@ body,
   display: block;
   user-select: none;
   pointer-events: none;
-  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.45));
+  filter: drop-shadow(0 0 1.4px rgba(18, 9, 4, 0.85)) drop-shadow(0 2.5px 3.5px rgba(0, 0, 0, 0.58));
 }
 
 .bc-tile.selected .bc-tile-inner {
@@ -506,6 +508,13 @@ body,
   100% { transform: scale(1.65); opacity: 0; }
 }
 
+@keyframes petNuzzle {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); }
+  25% { transform: translate(2.5px, -3px) rotate(5deg); }
+  50% { transform: translate(-2.5px, -1px) rotate(-5deg); }
+  75% { transform: translate(2px, -3.5px) rotate(4deg); }
+}
+
 .bc-pet-breathe {
   transform-box: fill-box;
   transform-origin: center bottom;
@@ -522,6 +531,17 @@ body,
   transform-box: fill-box;
   transform-origin: center bottom;
   animation: petHappyHop 0.72s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bc-pet-nuzzle {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bc-pet-nuzzle {
+    animation: petNuzzle 0.65s ease-in-out 2;
+  }
 }
 
 .bc-pet-burst {

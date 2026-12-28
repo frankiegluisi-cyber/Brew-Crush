@@ -492,20 +492,17 @@ export const DRINK_SETS: Record<DrinkSetId, Record<DrinkType, DrinkMeta>> = {
 };
 
 export function getDrinkMetaForLevel(
-  levelId: number,
+  _levelId: number,
   drinkType: DrinkType,
-  explicitSet?: string
+  _explicitSet?: string
 ): DrinkMeta {
-  const setId = getDrinkSetIdForLevel(levelId, explicitSet);
-  return DRINK_SETS[setId]?.[drinkType] ?? DRINKS[drinkType];
+  return DRINKS[drinkType];
 }
 
 export function getTargetIconDataUriForLevel(
-  levelId: number,
+  _levelId: number,
   key: DrinkType | 'ice',
-  explicitSet?: string
+  _explicitSet?: string
 ): string {
-  return key === 'ice'
-    ? ICE_ICON_DATA_URI
-    : getDrinkMetaForLevel(levelId, key, explicitSet).dataUri;
+  return key === 'ice' ? ICE_ICON_DATA_URI : DRINKS[key].dataUri;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { DRINKS } from '../data/drinks';
 import { getDrinkMetaForLevel } from '../data/drinkSets';
 import {
@@ -23,6 +23,22 @@ export interface CustomerOrderFulfilledEvent {
   bonusMove: number;
   drink: DrinkType;
   slotIndex: number;
+  isGoldenTip?: boolean;
+  heartsEarned?: number;
+}
+
+export interface VisibleGuestPosition {
+  slotIndex: number;
+  x: number;
+  y: number;
+  hasActiveOrder: boolean;
+  patienceRatio: number;
+  phase: 'entering' | 'paused' | 'leaving';
+}
+
+export interface CafeCustomersHandle {
+  getVisibleGuests: () => VisibleGuestPosition[];
+  cheerGuest: (slotIndex: number, patienceBoostSec?: number) => boolean;
 }
 
 export interface CafeCustomersProps {
@@ -288,23 +304,27 @@ function snapshotSims(sims: CustomerSim[]): CustomerRenderSnapshot[] {
   }));
 }
 
-export function CafeCustomers({
-  compactMode = false,
-  stageLayout = compactMode ? 'backdrop' : 'lobby',
-  reactionSeq = 0,
-  reactionIntensity = 1,
-  reactionColor = '#F6BD60',
-  enableOrders = false,
-  orderResetKey = 0,
-  matchedDrinkEvent = null,
-  onOrderFulfilled,
-  layout,
-  seatingOffsetX = 0,
-  activeStats,
-  npcSignal = null,
-  goldenTipActive = false,
-  levelId,
-}: CafeCustomersProps) {
+export const CafeCustomers = forwardRef<CafeCustomersHandle, CafeCustomersProps>(
+  function CafeCustomers(
+    {
+      compactMode = false,
+      stageLayout = compactMode ? 'backdrop' : 'lobby',
+      reactionSeq = 0,
+      reactionIntensity = 1,
+      reactionColor = '#F6BD60',
+      enableOrders = false,
+      orderResetKey = 0,
+      matchedDrinkEvent = null,
+      onOrderFulfilled,
+      layout,
+      seatingOffsetX = 0,
+      activeStats,
+      npcSignal = null,
+      goldenTipActive = false,
+      levelId,
+    },
+    ref
+  ) {
   const stageLayoutRef = useRef<CustomerStageLayout>(stageLayout);
   stageLayoutRef.current = stageLayout;
 
@@ -495,9 +515,11 @@ export function CafeCustomers({
       const sim = sims[order.slotIndex];
       if (!sim) return;
       fulfilledCountRef.current += 1;
+      const isGoldenTip = Boolean(goldenTipActiveRef.current);
+      const heartsEarned = isGoldenTip ? 2 : 1;
       const reward = computeCustomerTipReward(fulfilledCountRef.current, {
         tipBonusPct: activeStatsRef.current?.tipBonusPct ?? 0,
-        goldenMultiplier: goldenTipActiveRef.current ? 2 : 1,
+        goldenMultiplier: isGoldenTip ? 2 : 1,
       });
 
       sim.reactDuration = 1.65;
@@ -507,8 +529,8 @@ export function CafeCustomers({
       sim.popupColor = '#FFE07D';
       sim.tipLabel =
         reward.bonusMove > 0
-          ? `+${reward.bonusScore} TIP! +${reward.bonusMove} MOVE`
-          : `+${reward.bonusScore} TIP!`;
+          ? `+${reward.bonusScore} TIP! +${reward.bonusMove} MOVE +${heartsEarned}♥`
+          : `+${reward.bonusScore} TIP! +${heartsEarned}♥`;
       sim.pauseTimer = 1.55; // Cheer joyfully at the counter before strolling out
 
       onOrderFulfilledRef.current?.({
@@ -516,6 +538,8 @@ export function CafeCustomers({
         bonusMove: reward.bonusMove,
         drink: order.drink,
         slotIndex: order.slotIndex,
+        isGoldenTip,
+        heartsEarned,
       });
     });
 
@@ -616,6 +640,60 @@ export function CafeCustomers({
       setSnapshots(snapshotSims(sims));
     }
   }, [npcSignal]);
+
+  useImperativeHandle(ref, () => ({
+    getVisibleGuests(): VisibleGuestPosition[] {
+      const sims = simsRef.current;
+      if (!sims) return [];
+      return sims
+        .filter((sim) => sim.phase !== 'waiting' && sim.x >= -10 && sim.x <= 810)
+        .map((sim) => {
+          const activeOrder =
+            sim.order && sim.order.status === 'active' ? sim.order : null;
+          const patienceRatio = activeOrder
+            ? Math.max(0, Math.min(1, activeOrder.patience / activeOrder.maxPatience))
+            : 1;
+          return {
+            slotIndex: sim.slotIndex,
+            x: sim.x,
+            y: sim.y,
+            hasActiveOrder: Boolean(activeOrder),
+            patienceRatio,
+            phase: sim.phase as 'entering' | 'paused' | 'leaving',
+          };
+        });
+    },
+    cheerGuest(slotIndex: number, patienceBoostSec = 6): boolean {
+      const sims = simsRef.current;
+      if (!sims) return false;
+      const sim = sims.find((s) => s.slotIndex === slotIndex);
+      if (!sim || sim.phase === 'waiting' || sim.phase === 'leaving') return false;
+
+      if (sim.order && sim.order.status === 'active') {
+        sim.order = {
+          ...sim.order,
+          patience: Math.min(
+            sim.order.maxPatience,
+            sim.order.patience + patienceBoostSec
+          ),
+        };
+        sim.bubblePulseTimer = 0.42;
+      } else {
+        sim.pauseTimer = Math.min(16, sim.pauseTimer + 3.5);
+      }
+
+      if (!(sim.popupKind === 'tip' && sim.reactTimer > 0.25)) {
+        sim.popupKind = 'heart';
+        sim.popupColor = '#FF8FAB';
+        sim.reactDuration = 1.25;
+        sim.reactTimer = 1.25;
+        sim.reactIntensity = 2;
+      }
+
+      setSnapshots(snapshotSims(sims));
+      return true;
+    },
+  }));
 
   // Fixed-rate clamped-dt animation loop mutating SVG DOM transforms & patience rings directly
   useEffect(() => {
@@ -1261,44 +1339,51 @@ export function CafeCustomers({
               }}
               style={{ opacity: 0 }}
             >
-              {entry.popupKind === 'tip' ? (
-                <g
-                  transform="translate(0, -86)"
-                  data-testid="customer-tip-popup"
-                >
-                  <rect
-                    x={entry.tipLabel.length > 10 ? '-58' : '-42'}
-                    y="-15"
-                    width={entry.tipLabel.length > 10 ? '116' : '84'}
-                    height="28"
-                    rx="14"
-                    fill="#25140A"
-                    fillOpacity="0.94"
-                    stroke="#FFD859"
-                    strokeWidth="2.2"
-                  />
-                  <text
-                    x="0"
-                    y="3.5"
-                    textAnchor="middle"
-                    fill="#FFE88A"
-                    fontSize="11.5"
-                    fontWeight="800"
-                    fontFamily="Plus Jakarta Sans, sans-serif"
+              {entry.popupKind === 'tip' ? (() => {
+                const tipText = entry.tipLabel || '+500 TIP!';
+                const tipW = Math.max(88, Math.round(tipText.length * 6.8 + 22));
+                const halfW = tipW / 2;
+                return (
+                  <g
+                    transform="translate(0, -86)"
+                    data-testid="customer-tip-popup"
                   >
-                    {entry.tipLabel || '+500 TIP!'}
-                  </text>
-                  {/* Golden stars + heart celebration */}
-                  <path
-                    d="M-46 -12 L-44 -7 L-39 -6.5 L-43 -3 L-42 2 L-46 -0.8 L-50 2 L-49 -3 L-53 -6.5 L-48 -7 Z"
-                    fill="#FFD859"
-                  />
-                  <path
-                    d="M46 -8 C42 -11 40 -14 43 -16 C44.5 -17 46 -15.5 46 -14.2 C46 -15.5 47.5 -17 49 -16 C52 -14 50 -11 46 -8 Z"
-                    fill="#FF6B93"
-                  />
-                </g>
-              ) : entry.popupKind === 'wave' ? (
+                    <rect
+                      x={-halfW}
+                      y="-15"
+                      width={tipW}
+                      height="28"
+                      rx="14"
+                      fill="#25140A"
+                      fillOpacity="0.94"
+                      stroke="#FFD859"
+                      strokeWidth="2.2"
+                    />
+                    <text
+                      x="0"
+                      y="3.5"
+                      textAnchor="middle"
+                      fill="#FFE88A"
+                      fontSize="11"
+                      fontWeight="800"
+                      fontFamily="Plus Jakarta Sans, sans-serif"
+                    >
+                      {tipText}
+                    </text>
+                    {/* Golden stars + heart celebration */}
+                    <path
+                      transform={`translate(${(-halfW + 1).toFixed(1)}, 0)`}
+                      d="M-3 -12 L-1 -7 L4 -6.5 L0 -3 L1 2 L-3 -0.8 L-7 2 L-6 -3 L-10 -6.5 L-5 -7 Z"
+                      fill="#FFD859"
+                    />
+                    <path
+                      transform={`translate(${(halfW - 1).toFixed(1)}, 0)`}
+                      d="M2 -8 C-2 -11 -4 -14 -1 -16 C0.5 -17 2 -15.5 2 -14.2 C2 -15.5 3.5 -17 5 -16 C8 -14 6 -11 2 -8 Z"
+                      fill="#FF6B93"
+                    />
+                  </g>
+                );
+              })() : entry.popupKind === 'wave' ? (
                 <g transform="translate(0, -76)">
                   <rect
                     x="-22"
@@ -1371,4 +1456,4 @@ export function CafeCustomers({
       })}
     </g>
   );
-}
+});

@@ -6,6 +6,7 @@ import {
   getPetSpeciesById,
   type PetId,
 } from '../data/petCatalog';
+import type { VisibleGuestPosition } from './CafeCustomers';
 
 export interface CafePetProps {
   activePetId: PetId | null | undefined;
@@ -18,13 +19,21 @@ export interface CafePetProps {
   compactMode?: boolean;
   stageLayout?: 'lobby' | 'strip' | 'backdrop';
   onClickPet?: () => void;
+  getGuests?: () => VisibleGuestPosition[];
+  onConsoleGuest?: (slotIndex: number) => void;
+  onPositionChange?: (pos: { x: number; y: number }) => void;
 }
 
-const PET_STAGE_COORDS: Record<'lobby' | 'strip' | 'backdrop', { x: number; y: number; scale: number }> = {
+export const PET_STAGE_COORDS: Record<
+  'lobby' | 'strip' | 'backdrop',
+  { x: number; y: number; scale: number }
+> = {
   lobby: { x: 724, y: 344, scale: 1 },
   backdrop: { x: 718, y: 348, scale: 1 },
   strip: { x: 412, y: 354, scale: 0.88 },
 };
+
+type RoamState = 'atBed' | 'walkingToGuest' | 'consoling' | 'returningToBed';
 
 export function CafePet({
   activePetId,
@@ -37,11 +46,56 @@ export function CafePet({
   compactMode = false,
   stageLayout = compactMode ? 'backdrop' : 'lobby',
   onClickPet,
+  getGuests,
+  onConsoleGuest,
+  onPositionChange,
 }: CafePetProps) {
   const [hopping, setHopping] = useState(false);
+  const [consoling, setConsoling] = useState(false);
   const hopTimerRef = useRef<number | null>(null);
   const lastReactionSeqRef = useRef(reactionSeq);
   const lastCelebrateSeqRef = useRef(celebrateSeq);
+
+  const bedPos = PET_STAGE_COORDS[stageLayout];
+  const petGroupRef = useRef<SVGGElement | null>(null);
+  const facingGroupRef = useRef<SVGGElement | null>(null);
+
+  const getGuestsRef = useRef(getGuests);
+  getGuestsRef.current = getGuests;
+  const onConsoleGuestRef = useRef(onConsoleGuest);
+  onConsoleGuestRef.current = onConsoleGuest;
+  const onPositionChangeRef = useRef(onPositionChange);
+  onPositionChangeRef.current = onPositionChange;
+
+  const roamRef = useRef<{
+    state: RoamState;
+    x: number;
+    y: number;
+    targetX: number;
+    targetY: number;
+    targetSlot: number | null;
+    facing: 1 | -1;
+    walkPhase: number;
+    restTimer: number;
+    consoleTimer: number;
+    lastEmittedX: number;
+    lastEmittedY: number;
+    cooldowns: Record<number, number>;
+  }>({
+    state: 'atBed',
+    x: bedPos.x,
+    y: bedPos.y,
+    targetX: bedPos.x,
+    targetY: bedPos.y,
+    targetSlot: null,
+    facing: 1,
+    walkPhase: 0,
+    restTimer: 2.6,
+    consoleTimer: 0,
+    lastEmittedX: bedPos.x,
+    lastEmittedY: bedPos.y,
+    cooldowns: {},
+  });
 
   const rawUid = useId();
   const uid = rawUid.replace(/[^a-zA-Z0-9_-]/g, '');
@@ -80,6 +134,237 @@ export function CafePet({
     };
   }, []);
 
+  // Roam smoothly between bed anchor and visible guests to console waiting patrons
+  useEffect(() => {
+    const anchor = PET_STAGE_COORDS[stageLayout];
+    const roam = roamRef.current;
+    roam.state = 'atBed';
+    roam.x = anchor.x;
+    roam.y = anchor.y;
+    roam.targetX = anchor.x;
+    roam.targetY = anchor.y;
+    roam.targetSlot = null;
+    roam.facing = 1;
+    roam.restTimer = 2.6 + Math.random() * 1.2;
+    roam.consoleTimer = 0;
+    roam.lastEmittedX = anchor.x;
+    roam.lastEmittedY = anchor.y;
+    setConsoling(false);
+
+    if (petGroupRef.current) {
+      petGroupRef.current.setAttribute(
+        'transform',
+        `translate(${anchor.x}, ${anchor.y}) scale(${anchor.scale})`
+      );
+    }
+    if (facingGroupRef.current) {
+      facingGroupRef.current.setAttribute('transform', 'scale(1, 1)');
+    }
+    onPositionChangeRef.current?.({ x: anchor.x, y: anchor.y });
+
+    if (!activePetId || typeof window === 'undefined') return;
+
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let prefersReduced = mq.matches;
+    const onMotionChange = () => {
+      prefersReduced = mq.matches;
+      if (prefersReduced) {
+        roam.state = 'atBed';
+        roam.x = anchor.x;
+        roam.y = anchor.y;
+        roam.facing = 1;
+        roam.targetSlot = null;
+        setConsoling(false);
+        if (petGroupRef.current) {
+          petGroupRef.current.setAttribute(
+            'transform',
+            `translate(${anchor.x}, ${anchor.y}) scale(${anchor.scale})`
+          );
+        }
+        if (facingGroupRef.current) {
+          facingGroupRef.current.setAttribute('transform', 'scale(1, 1)');
+        }
+        onPositionChangeRef.current?.({ x: anchor.x, y: anchor.y });
+      }
+    };
+    mq.addEventListener('change', onMotionChange);
+
+    let rafId = 0;
+    let lastTime = performance.now();
+    const walkSpeed = 72;
+
+    const pickNextGuest = (requireLowPatience: boolean): VisibleGuestPosition | null => {
+      const guests = getGuestsRef.current?.() ?? [];
+      const eligible = guests.filter((g) => {
+        if (g.phase !== 'paused') return false;
+        if ((roam.cooldowns[g.slotIndex] ?? 0) > 0) return false;
+        if (requireLowPatience && !(g.hasActiveOrder && g.patienceRatio < 0.65)) {
+          return false;
+        }
+        return true;
+      });
+      if (eligible.length === 0) return null;
+      eligible.sort((a, b) => {
+        if (a.hasActiveOrder !== b.hasActiveOrder) {
+          return a.hasActiveOrder ? -1 : 1;
+        }
+        return a.patienceRatio - b.patienceRatio;
+      });
+      return eligible[0] ?? null;
+    };
+
+    const targetSpotForGuest = (g: VisibleGuestPosition) => ({
+      x: Math.max(44, Math.min(756, g.x + (g.x > 400 ? 34 : -34))),
+      y: Math.max(316, Math.min(362, g.y + 18)),
+    });
+
+    const emitPosition = (force = false) => {
+      const dist = Math.hypot(roam.x - roam.lastEmittedX, roam.y - roam.lastEmittedY);
+      if (force || dist >= 6) {
+        roam.lastEmittedX = roam.x;
+        roam.lastEmittedY = roam.y;
+        onPositionChangeRef.current?.({ x: roam.x, y: roam.y });
+      }
+    };
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+
+      for (const key of Object.keys(roam.cooldowns)) {
+        const slot = Number(key);
+        const nextVal = Math.max(0, (roam.cooldowns[slot] ?? 0) - dt);
+        if (nextVal <= 0) delete roam.cooldowns[slot];
+        else roam.cooldowns[slot] = nextVal;
+      }
+
+      if (!prefersReduced) {
+        let trotBob = 0;
+
+        if (roam.state === 'atBed') {
+          roam.restTimer -= dt;
+          const guests = getGuestsRef.current?.() ?? [];
+          const hasNeedyGuest = guests.some(
+            (g) =>
+              g.phase === 'paused' &&
+              g.hasActiveOrder &&
+              g.patienceRatio < 0.72 &&
+              (roam.cooldowns[g.slotIndex] ?? 0) <= 0
+          );
+          if (hasNeedyGuest && roam.restTimer > 1.2) {
+            roam.restTimer = 1.2;
+          }
+          if (roam.restTimer <= 0) {
+            const target = pickNextGuest(false);
+            if (target) {
+              const spot = targetSpotForGuest(target);
+              roam.targetSlot = target.slotIndex;
+              roam.targetX = spot.x;
+              roam.targetY = spot.y;
+              roam.state = 'walkingToGuest';
+            } else {
+              roam.restTimer = 1.6;
+            }
+          }
+        } else if (roam.state === 'walkingToGuest') {
+          const guests = getGuestsRef.current?.() ?? [];
+          const liveGuest = guests.find((g) => g.slotIndex === roam.targetSlot);
+          if (!liveGuest || liveGuest.phase === 'leaving') {
+            roam.targetSlot = null;
+            roam.targetX = anchor.x;
+            roam.targetY = anchor.y;
+            roam.state = 'returningToBed';
+          } else {
+            if (liveGuest.phase === 'paused') {
+              const spot = targetSpotForGuest(liveGuest);
+              roam.targetX = spot.x;
+              roam.targetY = spot.y;
+            }
+            const dx = roam.targetX - roam.x;
+            const dy = roam.targetY - roam.y;
+            const dist = Math.hypot(dx, dy);
+            const step = walkSpeed * dt;
+            if (dist <= step) {
+              roam.x = roam.targetX;
+              roam.y = roam.targetY;
+              roam.facing = liveGuest.x >= roam.x ? 1 : -1;
+              roam.state = 'consoling';
+              roam.consoleTimer = 1.5;
+              roam.cooldowns[liveGuest.slotIndex] = 8;
+              setConsoling(true);
+              triggerHop();
+              onConsoleGuestRef.current?.(liveGuest.slotIndex);
+              emitPosition(true);
+            } else {
+              if (Math.abs(dx) > 1) roam.facing = dx >= 0 ? 1 : -1;
+              roam.x += (dx / dist) * step;
+              roam.y += (dy / dist) * step;
+              roam.walkPhase += dt * 11.5;
+              trotBob = -Math.abs(Math.sin(roam.walkPhase)) * 3.2;
+              emitPosition(false);
+            }
+          }
+        } else if (roam.state === 'consoling') {
+          roam.consoleTimer -= dt;
+          if (roam.consoleTimer <= 0) {
+            setConsoling(false);
+            const nextGuest = pickNextGuest(true);
+            if (nextGuest) {
+              const spot = targetSpotForGuest(nextGuest);
+              roam.targetSlot = nextGuest.slotIndex;
+              roam.targetX = spot.x;
+              roam.targetY = spot.y;
+              roam.state = 'walkingToGuest';
+            } else {
+              roam.targetSlot = null;
+              roam.targetX = anchor.x;
+              roam.targetY = anchor.y;
+              roam.state = 'returningToBed';
+            }
+          }
+        } else if (roam.state === 'returningToBed') {
+          const dx = anchor.x - roam.x;
+          const dy = anchor.y - roam.y;
+          const dist = Math.hypot(dx, dy);
+          const step = walkSpeed * dt;
+          if (dist <= step) {
+            roam.x = anchor.x;
+            roam.y = anchor.y;
+            roam.facing = 1;
+            roam.state = 'atBed';
+            roam.restTimer = 2.4 + Math.random() * 1.6;
+            emitPosition(true);
+          } else {
+            if (Math.abs(dx) > 1) roam.facing = dx >= 0 ? 1 : -1;
+            roam.x += (dx / dist) * step;
+            roam.y += (dy / dist) * step;
+            roam.walkPhase += dt * 11.5;
+            trotBob = -Math.abs(Math.sin(roam.walkPhase)) * 3.2;
+            emitPosition(false);
+          }
+        }
+
+        if (petGroupRef.current) {
+          petGroupRef.current.setAttribute(
+            'transform',
+            `translate(${roam.x.toFixed(2)}, ${(roam.y + trotBob).toFixed(2)}) scale(${anchor.scale})`
+          );
+        }
+        if (facingGroupRef.current) {
+          facingGroupRef.current.setAttribute('transform', `scale(${roam.facing}, 1)`);
+        }
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      mq.removeEventListener('change', onMotionChange);
+    };
+  }, [activePetId, stageLayout]);
+
   if (!activePetId) return null;
 
   const species = getPetSpeciesById(activePetId);
@@ -88,41 +373,11 @@ export function CafePet({
   const resolvedOutfit = outfitId || DEFAULT_PET_OUTFIT_ID;
   const resolvedAccessory = accessoryId || DEFAULT_PET_ACCESSORY_ID;
   const resolvedBed = bedId || DEFAULT_PET_BED_ID;
-  const pos = PET_STAGE_COORDS[stageLayout];
   const interactive = !compactMode && Boolean(onClickPet);
+  const petHappy = hopping || consoling;
 
   return (
-    <g
-      data-testid="cafe-pet"
-      data-pet-id={activePetId}
-      transform={`translate(${pos.x}, ${pos.y}) scale(${pos.scale})`}
-      className={interactive ? 'cursor-pointer' : undefined}
-      style={interactive ? undefined : { pointerEvents: 'none' }}
-      role={interactive ? 'button' : undefined}
-      tabIndex={interactive ? 0 : undefined}
-      aria-label={interactive ? `Cheer ${species.name}` : undefined}
-      onClick={
-        interactive
-          ? (e) => {
-              e.stopPropagation();
-              triggerHop();
-              onClickPet?.();
-            }
-          : undefined
-      }
-      onKeyDown={
-        interactive
-          ? (e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                e.stopPropagation();
-                triggerHop();
-                onClickPet?.();
-              }
-            }
-          : undefined
-      }
-    >
+    <>
       <defs>
         <radialGradient id={id('mood-aura')} cx="50%" cy="50%" r="50%">
           <stop offset="0%" stopColor="#FFE08A" stopOpacity="0.6" />
@@ -139,23 +394,15 @@ export function CafePet({
         </linearGradient>
       </defs>
 
-      {/* Floor shadow & optional warm mood aura */}
-      <ellipse cx="0" cy="12" rx="34" ry="8" fill="#120905" fillOpacity="0.42" />
-      {moodActive && (
-        <ellipse
-          cx="0"
-          cy="-12"
-          rx="44"
-          ry="28"
-          fill={`url(#${id('mood-aura')})`}
-          pointerEvents="none"
-        />
-      )}
-
-      {/* ==================== BED LAYER ==================== */}
-      {resolvedBed === 'bed-basket' && (
-        <g data-pet-bed="bed-basket">
-          <ellipse cx="0" cy="5" rx="30" ry="10" fill="#B57B45" stroke="#5A3718" strokeWidth="2" />
+      {/* ==================== STATIONARY BED ANCHOR ==================== */}
+      <g
+        transform={`translate(${bedPos.x}, ${bedPos.y}) scale(${bedPos.scale})`}
+        style={{ pointerEvents: 'none' }}
+      >
+        {/* BED LAYER */}
+        {resolvedBed === 'bed-basket' && (
+          <g data-pet-bed="bed-basket">
+            <ellipse cx="0" cy="5" rx="30" ry="10" fill="#B57B45" stroke="#5A3718" strokeWidth="2" />
           <path
             d="M-28 2 Q0 12 28 2 L25 11 Q0 18 -25 11 Z"
             fill="#9A6434"
@@ -242,9 +489,65 @@ export function CafePet({
           <circle cx="0" cy="11" r="2.8" fill="#F4C75E" />
         </g>
       )}
+      </g>
 
-      {/* ==================== PET SILHOUETTE + OUTFIT + ACCESSORY ==================== */}
-      <g className={hopping ? 'bc-pet-hop' : 'bc-pet-breathe'}>
+      {/* ==================== ROAMING PET COMPANION ==================== */}
+      <g
+        ref={petGroupRef}
+        data-testid="cafe-pet"
+        data-pet-id={activePetId}
+        transform={`translate(${bedPos.x}, ${bedPos.y}) scale(${bedPos.scale})`}
+        className={interactive ? 'cursor-pointer' : undefined}
+        style={interactive ? undefined : { pointerEvents: 'none' }}
+        role={interactive ? 'button' : undefined}
+        tabIndex={interactive ? 0 : undefined}
+        aria-label={interactive ? `Cheer ${species.name}` : undefined}
+        onClick={
+          interactive
+            ? (e) => {
+                e.stopPropagation();
+                triggerHop();
+                onPositionChangeRef.current?.({
+                  x: roamRef.current.x,
+                  y: roamRef.current.y,
+                });
+                onClickPet?.();
+              }
+            : undefined
+        }
+        onKeyDown={
+          interactive
+            ? (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  triggerHop();
+                  onPositionChangeRef.current?.({
+                    x: roamRef.current.x,
+                    y: roamRef.current.y,
+                  });
+                  onClickPet?.();
+                }
+              }
+            : undefined
+        }
+      >
+        {/* Floor shadow & optional warm mood aura */}
+        <ellipse cx="0" cy="8" rx="22" ry="6" fill="#120905" fillOpacity="0.38" />
+        {moodActive && (
+          <ellipse
+            cx="0"
+            cy="-12"
+            rx="44"
+            ry="28"
+            fill={`url(#${id('mood-aura')})`}
+            pointerEvents="none"
+          />
+        )}
+
+        <g ref={facingGroupRef} transform="scale(1, 1)">
+          {/* PET SILHOUETTE + OUTFIT + ACCESSORY */}
+          <g className={hopping ? 'bc-pet-hop' : consoling ? 'bc-pet-nuzzle' : 'bc-pet-breathe'}>
         {/* Species 1: Mochi the Calico Cat */}
         {activePetId === 'cat' && (
           <g>
@@ -282,7 +585,7 @@ export function CafePet({
             <circle cx="0" cy="-27" r="14.5" fill="#FFF7EB" stroke="#362218" strokeWidth="1.9" />
             <path d="M-12 -33 C-7 -41 2 -40 4 -34 C-2 -31 -8 -31 -12 -33 Z" fill="#E68A3E" />
             {/* Eyes, Nose & Whiskers */}
-            {hopping ? (
+            {petHappy ? (
               <g fill="none" stroke="#2D1B12" strokeWidth="1.7" strokeLinecap="round">
                 <path d="M-7 -28 Q-5 -31 -3 -28" />
                 <path d="M3 -28 Q5 -31 7 -28" />
@@ -337,7 +640,7 @@ export function CafePet({
             <ellipse cx="0" cy="-22.5" rx="8" ry="6.2" fill="#FFF7E8" />
             <path d="M-2.2 -39 L2.2 -39 L3 -28 L-3 -28 Z" fill="#FFF7E8" />
             {/* Eyes, Nose & Happy Tongue */}
-            {hopping ? (
+            {petHappy ? (
               <g fill="none" stroke="#2D1B12" strokeWidth="1.7" strokeLinecap="round">
                 <path d="M-7.5 -28.5 Q-5.5 -31.5 -3.5 -28.5" />
                 <path d="M3.5 -28.5 Q5.5 -31.5 7.5 -28.5" />
@@ -385,7 +688,7 @@ export function CafePet({
             <circle cx="-4.2" cy="-28.5" r="5.2" fill="#F0CFA8" />
             <circle cx="4.2" cy="-28.5" r="5.2" fill="#F0CFA8" />
             {/* Eyes & Smile */}
-            {hopping ? (
+            {petHappy ? (
               <g fill="none" stroke="#24130A" strokeWidth="1.7" strokeLinecap="round">
                 <path d="M-6.5 -28.5 Q-4.5 -31.5 -2.5 -28.5" />
                 <path d="M2.5 -28.5 Q4.5 -31.5 6.5 -28.5" />
@@ -485,17 +788,18 @@ export function CafePet({
           </g>
         )}
       </g>
+      </g>
 
       {/* ==================== HEART / SPARKLE BURST ==================== */}
-      {(hopping || moodActive) && (
-        <g className={hopping ? 'bc-pet-burst' : 'animate-float-gentle'} pointerEvents="none">
+      {(petHappy || moodActive) && (
+        <g className={petHappy ? 'bc-pet-burst' : 'animate-float-gentle'} pointerEvents="none">
           <path
             d="M0 -56 C-4.2 -59 -6 -62.2 -3.2 -64.2 C-1.5 -65.4 0 -64 0 -62.6 C0 -64 1.5 -65.4 3.2 -64.2 C6 -62.2 4.2 -59 0 -56 Z"
             fill="#FF7499"
             stroke="#FFF4F7"
             strokeWidth="0.9"
           />
-          {hopping && (
+          {petHappy && (
             <>
               <path
                 d="M-16 -48 L-14.5 -44.5 L-11 -43 L-14.5 -41.5 L-16 -38 L-17.5 -41.5 L-21 -43 L-17.5 -44.5 Z"
@@ -509,6 +813,7 @@ export function CafePet({
           )}
         </g>
       )}
-    </g>
+      </g>
+    </>
   );
 }

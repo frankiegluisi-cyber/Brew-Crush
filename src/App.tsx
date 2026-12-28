@@ -5,6 +5,8 @@ import {
   Check,
   Coffee,
   Lock,
+  Maximize2,
+  Minimize2,
   Music,
   Paintbrush,
   Play,
@@ -43,6 +45,7 @@ import {
   isValidPetSpeciesId,
   type PetId,
 } from './data/petCatalog';
+import { getSatisfactionItemById } from './data/satisfactionCatalog';
 import { computeActiveCafeStats } from './game/decorStats';
 import { computePetBonusStats } from './game/petStats';
 import { LeaderboardService } from './services/LeaderboardService';
@@ -117,6 +120,16 @@ export default function App() {
   const [npcSignal, setNpcSignal] = useState<NpcSignal | null>(null);
   const [goldenTipActive, setGoldenTipActive] = useState(false);
   const [petCelebrateSeq, setPetCelebrateSeq] = useState(0);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
+    typeof document !== 'undefined'
+      ? Boolean(
+          document.fullscreenElement ||
+            (document as Document & { webkitFullscreenElement?: Element | null })
+              .webkitFullscreenElement
+        )
+      : false
+  );
+  const autoFullscreenAttemptedRef = useRef(false);
 
   const runTipBonusRef = useRef(0);
   const runAutoBrewBonusRef = useRef(0);
@@ -160,6 +173,69 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
 
+  useEffect(() => {
+    const syncFullscreen = () => {
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+      };
+      setIsFullscreen(Boolean(document.fullscreenElement || doc.webkitFullscreenElement));
+    };
+    syncFullscreen();
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    document.addEventListener('webkitfullscreenchange', syncFullscreen);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreen);
+    };
+  }, []);
+
+  const requestAppFullscreen = useCallback(
+    async (isAutoAttempt: boolean) => {
+      try {
+        const doc = document as Document & {
+          webkitFullscreenElement?: Element | null;
+        };
+        if (document.fullscreenElement || doc.webkitFullscreenElement) return;
+        const el = document.documentElement as HTMLElement & {
+          webkitRequestFullscreen?: () => Promise<void> | void;
+        };
+        const fn = el.requestFullscreen ?? el.webkitRequestFullscreen;
+        if (typeof fn !== 'function') {
+          showToast('Fullscreen is not supported in this browser.');
+          return;
+        }
+        await fn.call(el);
+      } catch {
+        showToast(
+          isAutoAttempt
+            ? 'Fullscreen was blocked — tap the expand button anytime.'
+            : 'Fullscreen was blocked by your browser.'
+        );
+      }
+    },
+    [showToast]
+  );
+
+  const handleToggleFullscreen = useCallback(async () => {
+    sound.unlock();
+    try {
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+        webkitExitFullscreen?: () => Promise<void> | void;
+      };
+      if (document.fullscreenElement || doc.webkitFullscreenElement) {
+        const exitFn = document.exitFullscreen ?? doc.webkitExitFullscreen;
+        if (typeof exitFn === 'function') {
+          await exitFn.call(document);
+        }
+      } else {
+        await requestAppFullscreen(false);
+      }
+    } catch {
+      showToast('Could not toggle fullscreen.');
+    }
+  }, [sound, requestAppFullscreen, showToast]);
+
   // Mirror view/modal state onto body for clean inspection & support ?autostart=1
   useEffect(() => {
     document.body.dataset.state = levelEndSummary ? 'gameover' : view;
@@ -192,9 +268,16 @@ export default function App() {
 
   const handleCustomerOrderFulfilled = useCallback(
     (event: CustomerOrderFulfilledEvent) => {
+      const heartsEarned = event.heartsEarned ?? (event.isGoldenTip ? 2 : 1);
       sound.playCustomerTip(event.bonusMove > 0);
       runTipBonusRef.current += event.bonusScore;
       runBonusMovesRef.current += event.bonusMove;
+      setSave((prev) => LeaderboardService.awardSatisfactionHearts(prev, heartsEarned));
+      showToast(
+        event.isGoldenTip
+          ? `Golden Tip! +${heartsEarned} Guest Love Hearts ♥`
+          : `Order served! +${heartsEarned} Guest Love Heart ♥`
+      );
       setCustomerBonus((prev) => ({
         seq: (prev?.seq ?? 0) + 1,
         score: event.bonusScore,
@@ -206,7 +289,7 @@ export default function App() {
         color: '#FFE07D',
       }));
     },
-    [sound]
+    [sound, showToast]
   );
 
   // Unlock Web Audio cleanly on first user interaction anywhere in app & dispose on unmount
@@ -300,8 +383,12 @@ export default function App() {
 
   // Start or Replay Level (automatically cycles lo-fi music track 1 -> 2 -> 3 -> 1)
   const startLevel = useCallback(
-    (levelId: number) => {
+    (levelId: number, options?: { fromUserGesture?: boolean }) => {
       sound.unlock();
+      if (options?.fromUserGesture !== false && !autoFullscreenAttemptedRef.current) {
+        autoFullscreenAttemptedRef.current = true;
+        void requestAppFullscreen(true);
+      }
       const nextTrack = sound.cycleTrackForNewLevel();
       setCurrentTrackName(nextTrack);
       setActiveLevelId(levelId);
@@ -326,7 +413,7 @@ export default function App() {
       setRunKey((k) => k + 1);
       setView('playing');
     },
-    [sound, activeCafeStats.bonusMoves, todayRushKey]
+    [sound, activeCafeStats.bonusMoves, todayRushKey, requestAppFullscreen]
   );
 
   // Support ?autostart=1 (and optional ?level=N) for instant launch into active gameplay
@@ -341,7 +428,7 @@ export default function App() {
         Number.isFinite(lvlParam) && lvlParam >= 1 && lvlParam <= LEVELS.length
           ? lvlParam
           : 1;
-      startLevel(targetLvl);
+      startLevel(targetLvl, { fromUserGesture: false });
     }
   }, [startLevel]);
 
@@ -580,6 +667,30 @@ export default function App() {
     showToast('All spent Stars refunded to your balance.');
   };
 
+  const handleSelectSatisfactionItem = (itemId: string) => {
+    sound.unlock();
+    const item = getSatisfactionItemById(itemId);
+    const res = LeaderboardService.purchaseOrToggleSatisfactionItem(save, itemId);
+    if (!res.ok) {
+      showToast(res.reason ?? 'Need more Guest Love Hearts!');
+      sound.playInvalidSwap();
+      return;
+    }
+    if (res.action === 'unlocked') sound.playDecorPurchase();
+    else sound.playDecorEquip();
+    setSave(res.nextSave);
+    if (res.action !== 'removed') {
+      emitNpcSignal('admire', item?.name ?? 'Guest Love!');
+    }
+    showToast(
+      res.action === 'unlocked'
+        ? `Unlocked & placed ${item?.name ?? 'item'}!`
+        : res.action === 'placed'
+          ? `Placed ${item?.name ?? 'item'} in your café!`
+          : `Tucked ${item?.name ?? 'item'} away.`
+    );
+  };
+
   // Star threshold progress percent in Playing HUD
   const starProgressPct = Math.min(
     100,
@@ -618,6 +729,7 @@ export default function App() {
             petBedId={save.petBedId}
             petMoodActive={petBonusStats.petMoodActive}
             petCelebrateSeq={petCelebrateSeq}
+            equippedSatisfactionIds={save.equippedSatisfactionIds ?? []}
           />
         </div>
       )}
@@ -636,8 +748,8 @@ export default function App() {
       {/* Atmospheric Theme Layer (opaque in lobby/decorator; subtle light scrim + weather particles during play) */}
       <ThemeBackground theme={activeTheme} overlayMode={view === 'playing'} />
 
-      {/* ==================== TOP BAR (SECTION 1: ZERO-OVERLAP RESPONSIVE NAV) ==================== */}
-      <header className="relative z-30 shrink-0 h-14 px-1.5 sm:px-5 flex items-center justify-between gap-1 sm:gap-3 bg-[#1A110C]/88 backdrop-blur-md border-b border-amber-200/15">
+      {/* ==================== TOP BAR (SECTION 1: COZY 390px-SAFE PILL NAV) ==================== */}
+      <header className="relative z-30 shrink-0 min-h-[56px] py-1.5 px-2 sm:px-5 flex items-center justify-between gap-1 sm:gap-3 bg-[#1A110C]/90 backdrop-blur-md border-b border-amber-200/15">
         {/* Left: Non-shrinking Brand Wordmark */}
         <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
           <button
@@ -647,10 +759,10 @@ export default function App() {
               setLevelEndSummary(null);
               setView('lobby');
             }}
-            className="shrink-0 flex items-center gap-1 sm:gap-2 text-left cursor-pointer group whitespace-nowrap"
+            className="min-h-[44px] shrink-0 flex items-center gap-1.5 sm:gap-2 text-left cursor-pointer group whitespace-nowrap rounded-full pr-1"
           >
-            <span className="w-6 h-6 sm:w-8 sm:h-8 shrink-0 rounded-lg bg-gradient-to-br from-amber-400 to-amber-700 flex items-center justify-center shadow-inner text-[#1B100A]">
-              <Coffee className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" />
+            <span className="w-7 h-7 sm:w-8 sm:h-8 shrink-0 rounded-full bg-gradient-to-br from-amber-300 to-amber-600 flex items-center justify-center shadow-inner text-[#1B100A]">
+              <Coffee className="w-4 h-4 stroke-[2.5]" />
             </span>
             <span className="font-display text-[13px] sm:text-lg font-bold tracking-tight text-[#FAF3E6] group-hover:text-amber-300 transition-colors whitespace-nowrap">
               Brew Crush
@@ -664,9 +776,9 @@ export default function App() {
           )}
         </div>
 
-        {/* Right: Safe Flex/Scrollable Controls (ml-auto prevents leftward overflow over brand at 390px–1440px) */}
-        <div className="flex-1 min-w-0 flex items-center overflow-x-auto no-scrollbar py-1">
-          <div className="ml-auto flex items-center gap-0.5 sm:gap-1.5 shrink-0">
+        {/* Right: Cozy Rounded Pill Controls (>= 44px touch targets, zero clipping at 390px) */}
+        <div className="flex-1 min-w-0 flex items-center overflow-x-auto no-scrollbar">
+          <div className="ml-auto flex items-center gap-1 sm:gap-1.5 shrink-0">
             {view !== 'lobby' && (
               <button
                 type="button"
@@ -677,9 +789,9 @@ export default function App() {
                 }}
                 aria-label="Back to Café Lobby"
                 title="Back to Café Lobby"
-                className="shrink-0 inline-flex items-center gap-1 p-1 sm:px-2.5 sm:py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-amber-200/15 text-xs font-semibold text-amber-100 cursor-pointer transition-colors whitespace-nowrap"
+                className="min-w-[44px] min-h-[44px] shrink-0 inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 rounded-full bg-white/8 hover:bg-white/14 border border-amber-200/18 text-xs font-semibold text-amber-100 cursor-pointer transition-colors whitespace-nowrap"
               >
-                <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                <ArrowLeft className="w-4 h-4 shrink-0" />
                 <span className="hidden sm:inline xl:hidden">Lobby</span>
                 <span className="hidden xl:inline">Café Lobby</span>
               </button>
@@ -690,10 +802,10 @@ export default function App() {
                 type="button"
                 onClick={() => startLevel(activeLevelId)}
                 aria-label="Restart Level"
-                className="shrink-0 inline-flex items-center gap-1 p-1 sm:px-2.5 sm:py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-amber-200/15 text-xs font-semibold text-amber-100 cursor-pointer transition-colors whitespace-nowrap"
+                className="min-w-[44px] min-h-[44px] shrink-0 inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 rounded-full bg-white/8 hover:bg-white/14 border border-amber-200/18 text-xs font-semibold text-amber-100 cursor-pointer transition-colors whitespace-nowrap"
                 title="Restart Level"
               >
-                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                <RotateCcw className="w-4 h-4 shrink-0" />
                 <span className="hidden lg:inline">Restart</span>
               </button>
             )}
@@ -702,11 +814,12 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => openDecoratorAt('espressoBar')}
-                className="shrink-0 inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2.5 py-1 sm:py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-xs font-semibold text-amber-200 cursor-pointer transition-colors whitespace-nowrap"
+                aria-label={`Open Decorator Shop (${availableStars} Stars)`}
+                className="min-h-[44px] shrink-0 inline-flex items-center justify-center gap-1 px-2.5 sm:px-3 rounded-full bg-amber-500/18 hover:bg-amber-500/28 border border-amber-400/40 text-xs font-semibold text-amber-100 cursor-pointer transition-colors whitespace-nowrap"
               >
-                <Paintbrush className="w-3.5 h-3.5 shrink-0" />
+                <Paintbrush className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-amber-300" />
                 <span className="hidden lg:inline">Decorator</span>
-                <span className="font-mono-num text-amber-300 font-bold">
+                <span className="font-mono-num text-amber-200 font-bold">
                   {availableStars}★
                 </span>
               </button>
@@ -718,10 +831,11 @@ export default function App() {
                 sound.unlock();
                 setShowLeaderboard(true);
               }}
-              className="shrink-0 inline-flex items-center gap-1 p-1 sm:px-2 sm:py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-amber-200/15 text-xs font-semibold text-amber-100 cursor-pointer transition-colors whitespace-nowrap"
+              aria-label="Leaderboard & Save"
+              className={`${view === 'playing' ? 'hidden sm:inline-flex' : 'inline-flex'} min-w-[44px] min-h-[44px] shrink-0 items-center justify-center gap-1.5 px-2.5 sm:px-3 rounded-full bg-white/8 hover:bg-white/14 border border-amber-200/18 text-xs font-semibold text-amber-100 cursor-pointer transition-colors whitespace-nowrap`}
               title="Leaderboard & Save"
             >
-              <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <Trophy className="w-4 h-4 text-amber-400 shrink-0" />
               <span className="hidden xl:inline">Scores</span>
             </button>
 
@@ -731,15 +845,16 @@ export default function App() {
                 sound.unlock();
                 setShowGuide(true);
               }}
-              className="shrink-0 inline-flex items-center gap-1 p-1 sm:px-2 sm:py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-amber-200/15 text-xs font-semibold text-amber-100 cursor-pointer transition-colors whitespace-nowrap"
+              aria-label="Barista Guide"
+              className={`${view === 'playing' ? 'hidden sm:inline-flex' : 'inline-flex'} min-w-[44px] min-h-[44px] shrink-0 items-center justify-center gap-1.5 px-2.5 sm:px-3 rounded-full bg-white/8 hover:bg-white/14 border border-amber-200/18 text-xs font-semibold text-amber-100 cursor-pointer transition-colors whitespace-nowrap`}
               title="Barista Guide"
             >
-              <BookOpen className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <BookOpen className="w-4 h-4 text-amber-300 shrink-0" />
               <span className="hidden xl:inline">Guide</span>
             </button>
 
-            {/* Independent Music Mute + SFX Mute + Audio Mixer Toggle */}
-            <div className="shrink-0 flex items-center gap-0.5 sm:gap-1 pl-0.5 sm:pl-1 border-l border-amber-200/15">
+            {/* Independent Music Mute + SFX Mute (tablet/desktop; also inside mixer on phone) */}
+            <div className="shrink-0 flex items-center gap-1 sm:pl-1.5 sm:border-l sm:border-amber-200/15">
               <button
                 type="button"
                 onClick={() =>
@@ -747,13 +862,13 @@ export default function App() {
                 }
                 aria-label={save.audio.musicMuted ? 'Unmute Music' : 'Mute Music'}
                 title={save.audio.musicMuted ? 'Unmute Lo-Fi Music' : 'Mute Lo-Fi Music'}
-                className={`p-1 sm:p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                className={`hidden md:inline-flex min-w-[44px] min-h-[44px] items-center justify-center rounded-full border transition-colors cursor-pointer ${
                   save.audio.musicMuted
                     ? 'bg-white/5 border-white/10 text-amber-100/40'
-                    : 'bg-amber-500/15 border-amber-400/30 text-amber-300'
+                    : 'bg-amber-500/18 border-amber-400/35 text-amber-300'
                 }`}
               >
-                <Music className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <Music className="w-4 h-4" />
               </button>
 
               <button
@@ -763,16 +878,16 @@ export default function App() {
                 }
                 aria-label={save.audio.sfxMuted ? 'Unmute SFX' : 'Mute SFX'}
                 title={save.audio.sfxMuted ? 'Unmute Sound Effects' : 'Mute Sound Effects'}
-                className={`p-1 sm:p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                className={`hidden md:inline-flex min-w-[44px] min-h-[44px] items-center justify-center rounded-full border transition-colors cursor-pointer ${
                   save.audio.sfxMuted
                     ? 'bg-white/5 border-white/10 text-amber-100/40'
-                    : 'bg-amber-500/15 border-amber-400/30 text-amber-300'
+                    : 'bg-amber-500/18 border-amber-400/35 text-amber-300'
                 }`}
               >
                 {save.audio.sfxMuted ? (
-                  <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  <VolumeX className="w-4 h-4" />
                 ) : (
-                  <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  <Volume2 className="w-4 h-4" />
                 )}
               </button>
 
@@ -784,13 +899,28 @@ export default function App() {
                 }}
                 aria-label="Audio volume mixer"
                 title="Audio Volume & Track Controls"
-                className={`p-1 sm:p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                className={`min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-full border transition-colors cursor-pointer ${
                   showAudioMixer
                     ? 'bg-amber-500 text-[#1A110C] border-amber-400'
-                    : 'bg-white/5 border-amber-200/15 text-amber-100/80 hover:bg-white/10'
+                    : 'bg-white/8 border-amber-200/18 text-amber-100/85 hover:bg-white/14'
                 }`}
               >
-                <SlidersHorizontal className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <SlidersHorizontal className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                data-testid="fullscreen-toggle"
+                onClick={() => void handleToggleFullscreen()}
+                aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                title={isFullscreen ? 'Minimize / Exit Fullscreen' : 'Maximize / Fullscreen'}
+                className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-full bg-white/8 hover:bg-white/14 border border-amber-200/18 text-amber-100 cursor-pointer transition-colors"
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="w-4 h-4" />
+                ) : (
+                  <Maximize2 className="w-4 h-4" />
+                )}
               </button>
             </div>
           </div>
@@ -798,7 +928,7 @@ export default function App() {
 
         {/* Audio Volume & Lo-Fi Track Popover (outside scrollable flex row so never clipped) */}
         {showAudioMixer && (
-          <div className="absolute right-3 top-14 w-64 rounded-xl bg-[#24160F] border border-amber-200/25 shadow-2xl p-4 z-50 flex flex-col gap-3">
+          <div className="absolute right-3 top-[60px] w-64 rounded-2xl bg-[#24160F] border border-amber-200/25 shadow-2xl p-4 z-50 flex flex-col gap-3">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-amber-200">Lo-Fi Radio</span>
               <button
@@ -812,6 +942,41 @@ export default function App() {
             </div>
             <div className="text-xs text-amber-100/75 -mt-1.5 truncate">
               Track {sound.getCurrentTrackNumber()}/3 · {currentTrackName}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 md:hidden">
+              <button
+                type="button"
+                onClick={() =>
+                  updateAudioSettings({ musicMuted: !save.audio.musicMuted })
+                }
+                className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full border text-xs font-semibold cursor-pointer ${
+                  save.audio.musicMuted
+                    ? 'bg-white/5 border-white/10 text-amber-100/50'
+                    : 'bg-amber-500/20 border-amber-400/40 text-amber-200'
+                }`}
+              >
+                <Music className="w-3.5 h-3.5" />
+                {save.audio.musicMuted ? 'Music Off' : 'Music On'}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateAudioSettings({ sfxMuted: !save.audio.sfxMuted })
+                }
+                className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full border text-xs font-semibold cursor-pointer ${
+                  save.audio.sfxMuted
+                    ? 'bg-white/5 border-white/10 text-amber-100/50'
+                    : 'bg-amber-500/20 border-amber-400/40 text-amber-200'
+                }`}
+              >
+                {save.audio.sfxMuted ? (
+                  <VolumeX className="w-3.5 h-3.5" />
+                ) : (
+                  <Volume2 className="w-3.5 h-3.5" />
+                )}
+                {save.audio.sfxMuted ? 'SFX Off' : 'SFX On'}
+              </button>
             </div>
 
             <label className="flex flex-col gap-1 text-xs">
@@ -887,6 +1052,7 @@ export default function App() {
                   petMoodActive={petBonusStats.petMoodActive}
                   petCelebrateSeq={petCelebrateSeq}
                   onClickPet={handleTriggerPetCheer}
+                  equippedSatisfactionIds={save.equippedSatisfactionIds ?? []}
                 />
               </div>
 
@@ -1097,6 +1263,10 @@ export default function App() {
             petBedId={save.petBedId}
             petMoodShift={save.petMoodShift ?? 0}
             petCelebrateSeq={petCelebrateSeq}
+            satisfactionHearts={save.satisfactionHearts ?? 0}
+            ownedSatisfactionIds={save.ownedSatisfactionIds ?? []}
+            equippedSatisfactionIds={save.equippedSatisfactionIds ?? []}
+            onSelectSatisfactionItem={handleSelectSatisfactionItem}
             onSelectPetSpecies={handleSelectPetSpecies}
             onSelectPetItem={handleSelectPetItem}
             onTriggerPetCheer={handleTriggerPetCheer}
@@ -1112,15 +1282,15 @@ export default function App() {
 
         {/* ---------- VIEW 3: ACTIVE MATCH-3 GAMEPLAY (COMPACT GOAL BANNER + VISIBLE CAFÉ STAGE) ---------- */}
         {view === 'playing' && (
-          <div className="w-full h-full max-w-5xl mx-auto px-2.5 sm:px-5 py-2 sm:py-3 flex flex-col items-center justify-between gap-2 sm:gap-2.5">
-            {/* SECTION 2: Sleek Single-Row Frosted Goal Banner (~60–72px max height) */}
+          <div className="w-full h-full max-w-5xl mx-auto px-2.5 sm:px-5 py-2.5 sm:py-3.5 flex flex-col items-center justify-between gap-2.5 sm:gap-3">
+            {/* SECTION 2: Cozy Single-Row Frosted Goal Banner with generous breathing room */}
             <aside
               data-testid="goal-banner"
-              className="w-full max-w-[700px] shrink-0 max-h-[76px] rounded-2xl bg-[#fff9ee]/88 backdrop-blur-md text-[#241812] shadow-lg border border-amber-900/20 px-2.5 sm:px-3.5 py-1.5 sm:py-2 flex items-center justify-between gap-2 sm:gap-3"
+              className="w-full max-w-[700px] shrink-0 mt-1 mb-0.5 rounded-3xl bg-[#fff9ee]/92 backdrop-blur-md text-[#241812] shadow-lg border border-amber-900/20 px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2.5 sm:gap-3.5"
             >
               {/* 1. Compact Level Pill + Short Title */}
               <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
-                <span className="px-1.5 sm:px-2 py-0.5 rounded-lg bg-[#2A1910] text-amber-200 font-mono-num text-[10px] sm:text-xs font-extrabold tracking-wide shrink-0">
+                <span className="px-2 sm:px-2.5 py-0.5 rounded-full bg-[#2A1910] text-amber-200 font-mono-num text-[10px] sm:text-xs font-extrabold tracking-wide shrink-0">
                   L{activeLevel.id}
                 </span>
                 <span className="hidden sm:inline font-display text-xs sm:text-sm font-bold text-[#241812] truncate max-w-[110px] md:max-w-[155px]">
@@ -1158,7 +1328,7 @@ export default function App() {
                       key={isArriving ? `${targetKey}-${arrivePulse.seq}` : targetKey}
                       data-target-badge={targetKey}
                       title={`${label}: ${collected}/${goal}`}
-                      className={`inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2 py-1 rounded-xl border transition-transform ${
+                      className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-2xl border transition-transform ${
                         done
                           ? 'bg-emerald-100/95 border-emerald-600/45'
                           : 'bg-[#F3E6D1]/90 border-amber-900/15'
@@ -1224,7 +1394,7 @@ export default function App() {
 
               {/* 4. Bold Rounded Moves Badge */}
               <div
-                className={`shrink-0 px-2.5 sm:px-3 py-1 rounded-xl text-center border flex flex-col items-center justify-center min-w-[50px] sm:min-w-[58px] ${
+                className={`shrink-0 px-2.5 sm:px-3 py-1 rounded-2xl text-center border flex flex-col items-center justify-center min-w-[50px] sm:min-w-[58px] ${
                   hud.movesLeft <= 5
                     ? 'bg-rose-600 text-white border-rose-700 animate-pulse-low'
                     : 'bg-[#251710] text-[#FAF3E6] border-amber-950'
@@ -1272,6 +1442,7 @@ export default function App() {
                   petBedId={save.petBedId}
                   petMoodActive={petBonusStats.petMoodActive}
                   petCelebrateSeq={petCelebrateSeq}
+                  equippedSatisfactionIds={save.equippedSatisfactionIds ?? []}
                 />
               </div>
             )}

@@ -1,14 +1,15 @@
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { PetId } from '../data/petCatalog';
 import type { DecorStats } from '../game/decorStats';
 import type { CafeLayout, DecorCategory, NpcSignal, ThemeName } from '../types/game';
 import {
   CafeCustomers,
+  type CafeCustomersHandle,
   type CustomerOrderFulfilledEvent,
   type CustomerStageLayout,
   type MatchedDrinkBatchEvent,
 } from './CafeCustomers';
-import { CafePet } from './CafePet';
+import { CafePet, PET_STAGE_COORDS } from './CafePet';
 
 export interface CafeLobbySceneProps {
   layout: CafeLayout;
@@ -46,6 +47,8 @@ export interface CafeLobbySceneProps {
   petMoodActive?: boolean;
   petCelebrateSeq?: number;
   onClickPet?: () => void;
+  /** Equipped Guest Love satisfaction accents */
+  equippedSatisfactionIds?: string[];
 }
 
 const WINDOW_SKY_PALETTES: Record<ThemeName, [string, string, string]> = {
@@ -99,15 +102,53 @@ export function CafeLobbyScene({
   petMoodActive = false,
   petCelebrateSeq = 0,
   onClickPet,
+  equippedSatisfactionIds = [],
 }: CafeLobbySceneProps) {
   const [hoveredSlot, setHoveredSlot] = useState<DecorCategory | null>(null);
   const [celebrating, setCelebrating] = useState(false);
   const [petCelebrating, setPetCelebrating] = useState(false);
+  const petCelebratingRef = useRef(false);
+  petCelebratingRef.current = petCelebrating;
+
+  const customersRef = useRef<CafeCustomersHandle | null>(null);
+  const defaultPetPos = PET_STAGE_COORDS[stageLayout];
+  const petLivePosRef = useRef<{ x: number; y: number }>({
+    x: defaultPetPos.x,
+    y: defaultPetPos.y,
+  });
+  const [petBurstPos, setPetBurstPos] = useState<{ x: number; y: number }>({
+    x: defaultPetPos.x,
+    y: defaultPetPos.y,
+  });
+
+  const equippedSatSet = new Set(equippedSatisfactionIds);
 
   // Scoped SVG <defs> IDs guarantee zero duplicate IDs in the DOM
   const rawUid = useId();
   const uid = rawUid.replace(/[^a-zA-Z0-9_-]/g, '');
   const id = (name: string) => `cafe-${uid}-${name}`;
+
+  const handleGetGuests = useCallback(
+    () => customersRef.current?.getVisibleGuests() ?? [],
+    []
+  );
+
+  const handleConsoleGuest = useCallback((slotIndex: number) => {
+    customersRef.current?.cheerGuest(slotIndex, 6);
+  }, []);
+
+  const handlePetPositionChange = useCallback((pos: { x: number; y: number }) => {
+    petLivePosRef.current = pos;
+    if (petCelebratingRef.current) {
+      setPetBurstPos({ x: pos.x, y: pos.y });
+    }
+  }, []);
+
+  useEffect(() => {
+    const anchor = PET_STAGE_COORDS[stageLayout];
+    petLivePosRef.current = { x: anchor.x, y: anchor.y };
+    setPetBurstPos({ x: anchor.x, y: anchor.y });
+  }, [stageLayout]);
 
   useEffect(() => {
     if (reactionSeq <= 0) return;
@@ -118,6 +159,7 @@ export function CafeLobbyScene({
 
   useEffect(() => {
     if (petCelebrateSeq <= 0) return;
+    setPetBurstPos({ ...petLivePosRef.current });
     setPetCelebrating(true);
     const timer = window.setTimeout(() => setPetCelebrating(false), 760);
     return () => window.clearTimeout(timer);
@@ -269,6 +311,23 @@ export function CafeLobbyScene({
           <line x1="36" y1="132" x2="146" y2="132" stroke="#24150E" strokeWidth="4.5" />
           <rect x="28" y="201" width="126" height="9" rx="2" fill="#5A3924" stroke="#1F120B" strokeWidth="2" />
           <polygon points="38,205 144,205 295,388 115,388" fill={`url(#${id('sun-beam')})`} />
+          {/* Guest Love Accent: Window Flower Box */}
+          {equippedSatSet.has('sat-flower-box') && (
+            <g data-satisfaction-item="sat-flower-box" pointerEvents="none">
+              <path d="M40 198 L44 188 M54 198 L54 186 M68 198 L70 187 M82 198 L80 185 M98 198 L99 187 M114 198 L112 186 M128 198 L131 188" stroke="#3B8E5C" strokeWidth="2.4" strokeLinecap="round" />
+              <circle cx="44" cy="187" r="4" fill="#FFE07D" stroke="#B67A1E" strokeWidth="0.9" />
+              <circle cx="54" cy="185" r="4.2" fill="#FFF7E8" stroke="#D1A66B" strokeWidth="0.9" />
+              <circle cx="54" cy="185" r="1.6" fill="#F2B84B" />
+              <circle cx="70" cy="186" r="4" fill="#FF9BB8" stroke="#A64B68" strokeWidth="0.9" />
+              <circle cx="81" cy="184" r="4.2" fill="#FFE07D" stroke="#B67A1E" strokeWidth="0.9" />
+              <circle cx="99" cy="186" r="4" fill="#FFF7E8" stroke="#D1A66B" strokeWidth="0.9" />
+              <circle cx="99" cy="186" r="1.6" fill="#F2B84B" />
+              <circle cx="112" cy="185" r="4.2" fill="#FF9BB8" stroke="#A64B68" strokeWidth="0.9" />
+              <circle cx="131" cy="187" r="4" fill="#FFE07D" stroke="#B67A1E" strokeWidth="0.9" />
+              <rect x="34" y="194" width="110" height="14" rx="2.5" fill="#B56B45" stroke="#4D2614" strokeWidth="1.6" />
+              <rect x="32" y="191" width="114" height="4.5" rx="1.5" fill="#CC8156" stroke="#4D2614" strokeWidth="1.2" />
+            </g>
+          )}
         </g>
 
         {/* ==================== FLOORING SLOT ==================== */}
@@ -309,6 +368,33 @@ export function CafeLobbyScene({
             />
           )}
         </g>
+
+        {/* Guest Love Accent: Welcome Check Rug */}
+        {equippedSatSet.has('sat-welcome-rug') && (
+          <g data-satisfaction-item="sat-welcome-rug" pointerEvents="none">
+            <rect x="330" y="338" width="150" height="36" rx="10" fill="#F7E7D5" stroke="#C9986B" strokeWidth="2.2" />
+            {[0, 1, 2, 3, 4, 5].map((c) => (
+              <rect key={`r0-${c}`} x={342 + c * 21} y="344" width="18" height="11" rx="1.5" fill={c % 2 === 0 ? '#D97288' : '#F3CFC8'} />
+            ))}
+            {[0, 1, 2, 3, 4, 5].map((c) => (
+              <rect key={`r1-${c}`} x={342 + c * 21} y="357" width="18" height="11" rx="1.5" fill={c % 2 === 1 ? '#D97288' : '#F3CFC8'} />
+            ))}
+          </g>
+        )}
+
+        {/* Guest Love Accent: Retro Vinyl Stack */}
+        {equippedSatSet.has('sat-vinyl-stack') && (
+          <g data-satisfaction-item="sat-vinyl-stack" pointerEvents="none">
+            <ellipse cx="46" cy="306" rx="24" ry="5" fill="#120905" fillOpacity="0.34" />
+            <rect x="24" y="274" width="16" height="26" rx="2" fill="#E07A5F" stroke="#2B160D" strokeWidth="1.2" transform="rotate(-10 32 287)" />
+            <rect x="36" y="270" width="18" height="28" rx="2" fill="#3D7A6B" stroke="#1E120C" strokeWidth="1.2" />
+            <circle cx="48" cy="276" r="10" fill="#1B1820" stroke="#423D4A" strokeWidth="1.1" />
+            <circle cx="48" cy="276" r="3" fill="#F2C14E" />
+            <rect x="22" y="284" width="48" height="24" rx="3" fill="#6E452A" stroke="#2A160B" strokeWidth="1.8" />
+            <line x1="22" y1="292" x2="70" y2="292" stroke="#4A2B18" strokeWidth="1.4" />
+            <line x1="22" y1="300" x2="70" y2="300" stroke="#4A2B18" strokeWidth="1.4" />
+          </g>
+        )}
 
         {/* ==================== WALL DECOR & LIGHTING SLOT ==================== */}
         <g
@@ -475,6 +561,19 @@ export function CafeLobbyScene({
           )}
         </g>
 
+        {/* Guest Love Accent: Cute Mug Sleeves */}
+        {equippedSatSet.has('sat-mug-sleeves') && (
+          <g data-satisfaction-item="sat-mug-sleeves" pointerEvents="none">
+            <rect x="155" y="114" width="32" height="54" rx="4" fill="#6B442A" stroke="#24140B" strokeWidth="1.5" />
+            <rect x="160" y="121" width="22" height="11" rx="2.5" fill="#F8DFE6" stroke="#B25E79" strokeWidth="1" />
+            <path d="M171 128.8 C169 127 168.5 125.5 169.8 124.7 C170.5 124.3 171 125 171 125.5 C171 125 171.5 124.3 172.2 124.7 C173.5 125.5 173 127 171 128.8 Z" fill="#FF7499" />
+            <rect x="160" y="136" width="22" height="11" rx="2.5" fill="#9FD3B2" stroke="#366E4B" strokeWidth="1" />
+            <path d="M171 143.8 C169 142 168.5 140.5 169.8 139.7 C170.5 139.3 171 140 171 140.5 C171 140 171.5 139.3 172.2 139.7 C173.5 140.5 173 142 171 143.8 Z" fill="#FF7499" />
+            <rect x="160" y="151" width="22" height="11" rx="2.5" fill="#FFE8A8" stroke="#A67A2E" strokeWidth="1" />
+            <path d="M171 158.8 C169 157 168.5 155.5 169.8 154.7 C170.5 154.3 171 155 171 155.5 C171 155 171.5 154.3 172.2 154.7 C173.5 155.5 173 157 171 158.8 Z" fill="#FF7499" />
+          </g>
+        )}
+
         {/* ==================== ESPRESSO BAR & COUNTER SLOT ==================== */}
         <g
           className={slotCursor}
@@ -493,6 +592,17 @@ export function CafeLobbyScene({
           <path d="M462 206 C464 196 484 196 486 206 Z" fill="#D98B3A" />
           <path d="M452 208 C452 178 496 178 496 208 Z" fill="#FFFFFF" fillOpacity="0.22" stroke="#FFF4E0" strokeWidth="1.5" />
           <circle cx="474" cy="183" r="3" fill="#FFF4E0" />
+
+          {/* Guest Love Accent: Cozy Pastry Tray */}
+          {equippedSatSet.has('sat-pastry-tray') && (
+            <g data-satisfaction-item="sat-pastry-tray" pointerEvents="none">
+              <ellipse cx="761" cy="209" rx="17" ry="4" fill="#8B5A32" stroke="#3A2010" strokeWidth="1.3" />
+              <ellipse cx="754" cy="205" rx="7" ry="4.5" fill="#E9B97C" stroke="#7A461B" strokeWidth="1.1" />
+              <ellipse cx="767" cy="205" rx="6.5" ry="4" fill="#F6D5A8" stroke="#8C5422" strokeWidth="1.1" />
+              <circle cx="767" cy="203" r="2.2" fill="#FF8FAB" />
+              <path d="M750 202 Q754 198 758 202" fill="none" stroke="#FFF7EB" strokeWidth="1.1" strokeLinecap="round" />
+            </g>
+          )}
 
           {/* Espresso Rig Variant 1: Classic Pour-Over Bar */}
           {layout.espressoBar === 'bar-pourover' && (
@@ -686,6 +796,7 @@ export function CafeLobbyScene({
         {/* ==================== LIVING RANDOMIZED NPC CUSTOMERS ==================== */}
         {showCustomers && (
           <CafeCustomers
+            ref={customersRef}
             compactMode={compactMode}
             stageLayout={stageLayout}
             reactionSeq={reactionSeq}
@@ -716,11 +827,33 @@ export function CafeLobbyScene({
           compactMode={compactMode}
           stageLayout={stageLayout}
           onClickPet={interactive ? onClickPet : undefined}
+          getGuests={showCustomers ? handleGetGuests : undefined}
+          onConsoleGuest={showCustomers ? handleConsoleGuest : undefined}
+          onPositionChange={handlePetPositionChange}
         />
 
+        {/* Guest Love Accent: Plush Pet Toy Basket */}
+        {equippedSatSet.has('sat-toy-basket') && (() => {
+          const tx = stageLayout === 'strip' ? 456 : 764;
+          const ty = stageLayout === 'strip' ? 356 : 352;
+          return (
+            <g
+              data-satisfaction-item="sat-toy-basket"
+              transform={`translate(${tx}, ${ty})`}
+              pointerEvents="none"
+            >
+              <ellipse cx="0" cy="7" rx="14" ry="4" fill="#120905" fillOpacity="0.34" />
+              <circle cx="-5" cy="-5" r="5" fill="#FF9BB8" stroke="#5A2835" strokeWidth="1.2" />
+              <circle cx="5" cy="-6" r="4.5" fill="#7BD3F7" stroke="#234A5E" strokeWidth="1.2" />
+              <path d="M-12 -2 L12 -2 L10 7 Q0 10 -10 7 Z" fill="#C68B53" stroke="#5A3718" strokeWidth="1.5" />
+              <ellipse cx="0" cy="-2" rx="12" ry="3.2" fill="#E0A970" stroke="#5A3718" strokeWidth="1.3" />
+            </g>
+          );
+        })()}
+
         {petCelebrating && activePetId && (() => {
-          const cx = stageLayout === 'strip' ? 412 : stageLayout === 'backdrop' ? 718 : 724;
-          const cy = 332;
+          const cx = petBurstPos.x;
+          const cy = petBurstPos.y - 16;
           return (
             <g pointerEvents="none" data-testid="pet-celebrate-burst">
               <circle cx={cx} cy={cy} r="54" fill={`url(#${id('pet-celebrate-glow')})`} />
