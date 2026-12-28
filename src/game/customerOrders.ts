@@ -30,13 +30,15 @@ export function createCustomerOrder(
   slotIndex: number,
   orderId: number,
   excludeDrinks: DrinkType[] = [],
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  options?: { patienceBonusSec?: number }
 ): CustomerOrder {
   const available = DRINK_TYPES.filter((d) => !excludeDrinks.includes(d));
   const pool = available.length > 0 ? available : DRINK_TYPES;
   const drink = pool[Math.floor(rng() * pool.length)] ?? DRINK_TYPES[0];
   const required = rng() < 0.55 ? 3 : 4;
-  const maxPatience = 30 + Math.round(rng() * 6); // 30s - 36s generous timer
+  const bonusSec = Math.max(0, Math.round(options?.patienceBonusSec ?? 0));
+  const maxPatience = 30 + Math.round(rng() * 6) + bonusSec; // 30s - 36s generous timer + decor bonus
 
   return {
     orderId,
@@ -108,10 +110,18 @@ export function tickOrderPatience(
  * Compute tip reward for the Nth fulfilled customer order in a shift (1-indexed).
  * Every order awards +500 Bonus Score; every 2nd fulfilled order grants +1 Bonus Move.
  */
-export function computeCustomerTipReward(fulfilledCountInShift: number): TipReward {
+export function computeCustomerTipReward(
+  fulfilledCountInShift: number,
+  options?: { tipBonusPct?: number; goldenMultiplier?: number }
+): TipReward {
   const safeCount = Math.max(1, Math.floor(fulfilledCountInShift));
+  const tipBonusPct = Math.max(0, options?.tipBonusPct ?? 0);
+  const goldenMultiplier = Math.max(1, options?.goldenMultiplier ?? 1);
+  const bonusScore = Math.round(
+    CUSTOMER_TIP_SCORE * (1 + tipBonusPct / 100) * goldenMultiplier
+  );
   return {
-    bonusScore: CUSTOMER_TIP_SCORE,
+    bonusScore,
     bonusMove: safeCount % TIPS_PER_BONUS_MOVE === 0 ? 1 : 0,
   };
 }

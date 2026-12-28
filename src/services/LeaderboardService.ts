@@ -5,6 +5,13 @@ import {
   STARTER_DECOR_IDS,
 } from '../data/decorCatalog';
 import { LEVELS } from '../data/levels';
+import {
+  getAbilityById,
+  getAutoBrewTier,
+  getAutoBrewTotalCost,
+  isValidAbilityId,
+  MAX_AUTO_BREW_LEVEL,
+} from '../game/decorStats';
 import type {
   AudioSettings,
   LeaderboardEntry,
@@ -57,7 +64,7 @@ const SEEDED_RIVALS: LeaderboardEntry[] = [
   },
 ];
 
-function createDefaultSave(): SaveData {
+export function createDefaultSave(): SaveData {
   return {
     version: 2,
     playerName: 'Head Barista',
@@ -67,10 +74,12 @@ function createDefaultSave(): SaveData {
     ownedDecorIds: [...STARTER_DECOR_IDS],
     cafeLayout: { ...DEFAULT_CAFE_LAYOUT },
     audio: { ...DEFAULT_AUDIO },
+    autoBrewLevel: 0,
+    unlockedAbilityIds: [],
   };
 }
 
-function sanitizeSave(raw: unknown): SaveData {
+export function sanitizeSave(raw: unknown): SaveData {
   const base = createDefaultSave();
   if (!raw || typeof raw !== 'object') return base;
   const obj = raw as Partial<SaveData>;
@@ -152,6 +161,21 @@ function sanitizeSave(raw: unknown): SaveData {
     }
   }
 
+  const rawAutoBrew = Number(obj.autoBrewLevel);
+  const autoBrewLevel = Number.isFinite(rawAutoBrew)
+    ? Math.min(MAX_AUTO_BREW_LEVEL, Math.max(0, Math.floor(rawAutoBrew)))
+    : 0;
+
+  const unlockedSet = new Set<string>();
+  if (Array.isArray(obj.unlockedAbilityIds)) {
+    for (const id of obj.unlockedAbilityIds) {
+      if (typeof id === 'string' && isValidAbilityId(id)) {
+        unlockedSet.add(id);
+      }
+    }
+  }
+  const unlockedAbilityIds = Array.from(unlockedSet);
+
   return {
     version: 2,
     playerName,
@@ -161,12 +185,19 @@ function sanitizeSave(raw: unknown): SaveData {
     ownedDecorIds,
     cafeLayout,
     audio,
+    autoBrewLevel,
+    unlockedAbilityIds,
   };
 }
 
 export const LeaderboardService = {
+  sanitizeSave,
+
   load(): SaveData {
     try {
+      if (typeof window === 'undefined' || !window.localStorage) {
+        return createDefaultSave();
+      }
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (!raw) return createDefaultSave();
       return sanitizeSave(JSON.parse(raw));
@@ -177,6 +208,7 @@ export const LeaderboardService = {
 
   save(data: SaveData): void {
     try {
+      if (typeof window === 'undefined' || !window.localStorage) return;
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     } catch {
       // Ignore storage quota errors cleanly
@@ -192,10 +224,19 @@ export const LeaderboardService = {
   },
 
   getSpentStars(data: SaveData): number {
-    return data.ownedDecorIds.reduce((sum, id) => {
+    const decorSpent = data.ownedDecorIds.reduce((sum, id) => {
       const item = getDecorById(id);
       return sum + (item ? item.cost : 0);
     }, 0);
+    const autoBrewSpent = getAutoBrewTotalCost(data.autoBrewLevel ?? 0);
+    const abilitySpent = Array.from(new Set(data.unlockedAbilityIds ?? [])).reduce(
+      (sum, id) => {
+        const ability = getAbilityById(id);
+        return sum + (ability ? ability.starCost : 0);
+      },
+      0
+    );
+    return decorSpent + autoBrewSpent + abilitySpent;
   },
 
   getAvailableStars(data: SaveData): number {
@@ -379,11 +420,65 @@ export const LeaderboardService = {
     return nextSave;
   },
 
+  purchaseAutoBrewUpgrade(
+    data: SaveData
+  ): { ok: boolean; reason?: string; nextSave: SaveData } {
+    const currentLevel = Math.max(0, Math.floor(data.autoBrewLevel ?? 0));
+    if (currentLevel >= MAX_AUTO_BREW_LEVEL) {
+      return { ok: false, reason: 'Auto-Brew Station is already at Max Level!', nextSave: data };
+    }
+    const nextTier = getAutoBrewTier(currentLevel + 1);
+    const available = this.getAvailableStars(data);
+    if (available < nextTier.starCost) {
+      const needed = nextTier.starCost - available;
+      return {
+        ok: false,
+        reason: `Need ${needed} more Star${needed === 1 ? '' : 's'} for Lv ${nextTier.level}.`,
+        nextSave: data,
+      };
+    }
+    const nextSave: SaveData = {
+      ...data,
+      autoBrewLevel: nextTier.level,
+    };
+    this.save(nextSave);
+    return { ok: true, nextSave };
+  },
+
+  purchaseAbility(
+    data: SaveData,
+    abilityId: string
+  ): { ok: boolean; reason?: string; nextSave: SaveData } {
+    const ability = getAbilityById(abilityId);
+    if (!ability) return { ok: false, reason: 'Ability not found.', nextSave: data };
+    const existing = data.unlockedAbilityIds ?? [];
+    if (existing.includes(ability.id)) {
+      return { ok: true, nextSave: data };
+    }
+    const available = this.getAvailableStars(data);
+    if (available < ability.starCost) {
+      const needed = ability.starCost - available;
+      return {
+        ok: false,
+        reason: `Need ${needed} more Star${needed === 1 ? '' : 's'} to unlock ${ability.name}.`,
+        nextSave: data,
+      };
+    }
+    const nextSave: SaveData = {
+      ...data,
+      unlockedAbilityIds: [...existing, ability.id],
+    };
+    this.save(nextSave);
+    return { ok: true, nextSave };
+  },
+
   resetDecor(data: SaveData): SaveData {
     const nextSave: SaveData = {
       ...data,
       ownedDecorIds: [...STARTER_DECOR_IDS],
       cafeLayout: { ...DEFAULT_CAFE_LAYOUT },
+      autoBrewLevel: 0,
+      unlockedAbilityIds: [],
     };
     this.save(nextSave);
     return nextSave;

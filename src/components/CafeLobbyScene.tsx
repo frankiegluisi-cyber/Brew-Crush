@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react';
-import type { CafeLayout, DecorCategory, ThemeName } from '../types/game';
+import type { DecorStats } from '../game/decorStats';
+import type { CafeLayout, DecorCategory, NpcSignal, ThemeName } from '../types/game';
 import {
   CafeCustomers,
   type CustomerOrderFulfilledEvent,
@@ -30,6 +31,11 @@ export interface CafeLobbySceneProps {
   orderResetKey?: number;
   matchedDrinkEvent?: MatchedDrinkBatchEvent | null;
   onOrderFulfilled?: (event: CustomerOrderFulfilledEvent) => void;
+  /** Active cafe stats, reactive NPC signal, golden tip, and levelId for drink sets */
+  activeStats?: DecorStats;
+  npcSignal?: NpcSignal | null;
+  goldenTipActive?: boolean;
+  levelId?: number;
 }
 
 const WINDOW_SKY_PALETTES: Record<ThemeName, [string, string, string]> = {
@@ -72,6 +78,10 @@ export function CafeLobbyScene({
   orderResetKey = 0,
   matchedDrinkEvent = null,
   onOrderFulfilled,
+  activeStats,
+  npcSignal = null,
+  goldenTipActive = false,
+  levelId,
 }: CafeLobbySceneProps) {
   const [hoveredSlot, setHoveredSlot] = useState<DecorCategory | null>(null);
   const [celebrating, setCelebrating] = useState(false);
@@ -654,6 +664,12 @@ export function CafeLobbyScene({
             orderResetKey={orderResetKey}
             matchedDrinkEvent={matchedDrinkEvent}
             onOrderFulfilled={onOrderFulfilled}
+            layout={layout}
+            seatingOffsetX={seatingOffsetX}
+            activeStats={activeStats}
+            npcSignal={npcSignal}
+            goldenTipActive={goldenTipActive}
+            levelId={levelId}
           />
         )}
 

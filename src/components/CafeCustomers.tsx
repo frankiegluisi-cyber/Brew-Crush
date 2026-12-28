@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { DRINKS } from '../data/drinks';
+import { getDrinkMetaForLevel } from '../data/drinkSets';
 import {
   applyMatchedDrinksToOrders,
   computeCustomerTipReward,
@@ -7,7 +8,8 @@ import {
   tickOrderPatience,
   type CustomerOrder,
 } from '../game/customerOrders';
-import type { DrinkType } from '../types/game';
+import type { DecorStats } from '../game/decorStats';
+import type { CafeLayout, DrinkType, NpcSignal } from '../types/game';
 
 export type CustomerStageLayout = 'lobby' | 'strip' | 'backdrop';
 
@@ -33,6 +35,12 @@ export interface CafeCustomersProps {
   orderResetKey?: number;
   matchedDrinkEvent?: MatchedDrinkBatchEvent | null;
   onOrderFulfilled?: (event: CustomerOrderFulfilledEvent) => void;
+  layout?: CafeLayout;
+  seatingOffsetX?: number;
+  activeStats?: DecorStats;
+  npcSignal?: NpcSignal | null;
+  goldenTipActive?: boolean;
+  levelId?: number;
 }
 
 type HairStyle = 'bob' | 'curly' | 'long' | 'short' | 'bun';
@@ -142,7 +150,9 @@ function createRandomAppearance(scaleBoost = 1): CustomerAppearance {
 
 function pickSpotForSlot(
   slotIndex: number,
-  stageLayout: CustomerStageLayout
+  stageLayout: CustomerStageLayout,
+  seatingOffsetX = 0,
+  seatingId?: string
 ): {
   enterX: number;
   targetX: number;
@@ -152,7 +162,7 @@ function pickSpotForSlot(
 } {
   if (stageLayout === 'strip') {
     // Portrait / Tablet Café Counter Strip directly above the 8x8 board:
-    // Keep both customers framed comfortably inside x=220..610 so even 390px phone sees both clearly!
+    // Keep both customers framed comfortably inside x=195..610 so even 390px phone sees both clearly!
     if (slotIndex === 0) {
       const enterFromRight = Math.random() < 0.85;
       return {
@@ -163,9 +173,10 @@ function pickSpotForSlot(
         scaleBoost: 1.12,
       };
     }
+    const stripBase = 225 + seatingOffsetX * 0.45 + Math.random() * 85;
     return {
       enterX: 10,
-      targetX: 225 + Math.random() * 95,
+      targetX: Math.min(340, Math.max(195, stripBase)),
       exitX: -20,
       y: 312 + Math.random() * 14,
       scaleBoost: 1.12,
@@ -174,8 +185,8 @@ function pickSpotForSlot(
 
   if (stageLayout === 'backdrop') {
     // Desktop landscape flanking the centered 8x8 board:
-    // Left seating flank (x=132..176) and Right espresso bar flank (x=610..654) —
-    // 100% outside the centered board AND 100% inside viewport with full bubble & +500 TIP popup room!
+    // Left seating flank (x=106..186) and Right espresso bar flank (x=610..654) —
+    // 100% outside the centered board AND 100% inside viewport with full bubble & +TIP popup room!
     if (slotIndex === 0) {
       return {
         enterX: 836,
@@ -185,9 +196,10 @@ function pickSpotForSlot(
         scaleBoost: 1.08,
       };
     }
+    const flankBase = 132 + seatingOffsetX * 0.3 + Math.random() * 40;
     return {
       enterX: -36,
-      targetX: 132 + Math.random() * 44,
+      targetX: Math.min(186, Math.max(106, flankBase)),
       exitX: -42,
       y: 306 + Math.random() * 16,
       scaleBoost: 1.08,
@@ -206,9 +218,13 @@ function pickSpotForSlot(
     };
   }
   const enterFromLeft = Math.random() < 0.78;
+  const upgradedSeating = Boolean(seatingId && seatingId !== 'seat-stools');
+  const lobbySeatTarget = upgradedSeating
+    ? Math.min(335, Math.max(145, 200 + seatingOffsetX + Math.random() * 80))
+    : Math.min(260, Math.max(72, 92 + seatingOffsetX * 0.7 + Math.random() * 110));
   return {
     enterX: enterFromLeft ? -42 : 842,
-    targetX: 92 + Math.random() * 110,
+    targetX: lobbySeatTarget,
     exitX: enterFromLeft ? -46 : 846,
     y: 318 + Math.random() * 16,
     scaleBoost: 1,
@@ -219,16 +235,21 @@ function createInitialCustomer(
   slotIndex: number,
   stageLayout: CustomerStageLayout,
   startImmediate: boolean,
-  enableOrders: boolean
+  enableOrders: boolean,
+  seatingOffsetX = 0,
+  seatingId?: string,
+  patienceBonusSec = 0
 ): CustomerSim {
-  const spot = pickSpotForSlot(slotIndex, stageLayout);
+  const spot = pickSpotForSlot(slotIndex, stageLayout, seatingOffsetX, seatingId);
   const startX = startImmediate
     ? spot.enterX < spot.targetX
       ? Math.max(spot.enterX, spot.targetX - 72)
       : Math.min(spot.enterX, spot.targetX + 72)
     : spot.enterX;
   const startPaused = startImmediate && enableOrders && slotIndex === 0;
-  const order = startPaused ? createCustomerOrder(slotIndex, nextOrderUid++) : null;
+  const order = startPaused
+    ? createCustomerOrder(slotIndex, nextOrderUid++, [], Math.random, { patienceBonusSec })
+    : null;
 
   return {
     slotIndex,
@@ -277,6 +298,12 @@ export function CafeCustomers({
   orderResetKey = 0,
   matchedDrinkEvent = null,
   onOrderFulfilled,
+  layout,
+  seatingOffsetX = 0,
+  activeStats,
+  npcSignal = null,
+  goldenTipActive = false,
+  levelId,
 }: CafeCustomersProps) {
   const stageLayoutRef = useRef<CustomerStageLayout>(stageLayout);
   stageLayoutRef.current = stageLayout;
@@ -287,12 +314,41 @@ export function CafeCustomers({
   const onOrderFulfilledRef = useRef(onOrderFulfilled);
   onOrderFulfilledRef.current = onOrderFulfilled;
 
+  const seatingOffsetXRef = useRef(seatingOffsetX);
+  seatingOffsetXRef.current = seatingOffsetX;
+
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+
+  const activeStatsRef = useRef(activeStats);
+  activeStatsRef.current = activeStats;
+
+  const goldenTipActiveRef = useRef(goldenTipActive);
+  goldenTipActiveRef.current = goldenTipActive;
+
   const fulfilledCountRef = useRef(0);
 
   const simsRef = useRef<CustomerSim[] | null>(null);
   if (!simsRef.current) {
-    const first = createInitialCustomer(0, stageLayout, true, enableOrders);
-    const second = createInitialCustomer(1, stageLayout, true, enableOrders);
+    const patienceBonus = activeStats?.patienceBonusSec ?? 0;
+    const first = createInitialCustomer(
+      0,
+      stageLayout,
+      true,
+      enableOrders,
+      seatingOffsetX,
+      layout?.seating,
+      patienceBonus
+    );
+    const second = createInitialCustomer(
+      1,
+      stageLayout,
+      true,
+      enableOrders,
+      seatingOffsetX,
+      layout?.seating,
+      patienceBonus
+    );
     // Second customer strolls in shortly behind the first so the stage feels immediately alive
     second.phase = 'entering';
     second.order = null;
@@ -320,7 +376,12 @@ export function CafeCustomers({
     const sims = simsRef.current;
     if (!sims) return;
     sims.forEach((sim, idx) => {
-      const spot = pickSpotForSlot(idx, stageLayout);
+      const spot = pickSpotForSlot(
+        idx,
+        stageLayout,
+        seatingOffsetXRef.current,
+        layoutRef.current?.seating
+      );
       sim.targetX = spot.targetX;
       sim.exitX = spot.exitX;
       sim.y = spot.y;
@@ -338,6 +399,33 @@ export function CafeCustomers({
     setSnapshots(snapshotSims(sims));
   }, [stageLayout]);
 
+  // Reposition seating guest (slot 1) smoothly when seating arrangement or furniture upgrades change
+  const prevSeatingKeyRef = useRef(`${seatingOffsetX}:${layout?.seating ?? ''}`);
+  useEffect(() => {
+    const key = `${seatingOffsetX}:${layout?.seating ?? ''}`;
+    if (prevSeatingKeyRef.current === key) return;
+    prevSeatingKeyRef.current = key;
+    const sims = simsRef.current;
+    if (!sims) return;
+    const seatGuest = sims[1];
+    if (!seatGuest || seatGuest.phase === 'waiting' || seatGuest.phase === 'leaving') return;
+    const spot = pickSpotForSlot(1, stageLayoutRef.current, seatingOffsetX, layout?.seating);
+    seatGuest.targetX = spot.targetX;
+    seatGuest.exitX = spot.exitX;
+    if (seatGuest.phase === 'paused' && Math.abs(seatGuest.x - spot.targetX) > 4) {
+      seatGuest.phase = 'entering';
+      seatGuest.facing = spot.targetX >= seatGuest.x ? 1 : -1;
+    }
+    if (layout?.seating && layout.seating !== 'seat-stools') {
+      seatGuest.reactDuration = 1.25;
+      seatGuest.reactTimer = 1.25;
+      seatGuest.reactIntensity = 2;
+      seatGuest.popupKind = 'heart';
+      seatGuest.popupColor = '#FF8FAB';
+    }
+    setSnapshots(snapshotSims(sims));
+  }, [seatingOffsetX, layout?.seating]);
+
   // Reset customer bonus orders cleanly when starting or restarting a level
   const prevResetKeyRef = useRef(orderResetKey);
   useEffect(() => {
@@ -346,8 +434,25 @@ export function CafeCustomers({
     fulfilledCountRef.current = 0;
     const sims = simsRef.current;
     if (!sims) return;
-    const first = createInitialCustomer(0, stageLayoutRef.current, true, enableOrdersRef.current);
-    const second = createInitialCustomer(1, stageLayoutRef.current, true, enableOrdersRef.current);
+    const patienceBonus = activeStatsRef.current?.patienceBonusSec ?? 0;
+    const first = createInitialCustomer(
+      0,
+      stageLayoutRef.current,
+      true,
+      enableOrdersRef.current,
+      seatingOffsetXRef.current,
+      layoutRef.current?.seating,
+      patienceBonus
+    );
+    const second = createInitialCustomer(
+      1,
+      stageLayoutRef.current,
+      true,
+      enableOrdersRef.current,
+      seatingOffsetXRef.current,
+      layoutRef.current?.seating,
+      patienceBonus
+    );
     second.phase = 'entering';
     second.order = null;
     simsRef.current = [first, second];
@@ -390,7 +495,10 @@ export function CafeCustomers({
       const sim = sims[order.slotIndex];
       if (!sim) return;
       fulfilledCountRef.current += 1;
-      const reward = computeCustomerTipReward(fulfilledCountRef.current);
+      const reward = computeCustomerTipReward(fulfilledCountRef.current, {
+        tipBonusPct: activeStatsRef.current?.tipBonusPct ?? 0,
+        goldenMultiplier: goldenTipActiveRef.current ? 2 : 1,
+      });
 
       sim.reactDuration = 1.65;
       sim.reactTimer = 1.65;
@@ -452,6 +560,57 @@ export function CafeCustomers({
     }
   }, [reactionSeq, reactionIntensity, reactionColor]);
 
+  // Trigger visible NPC reaction when npcSignal increments (decor purchase, auto-brew pour, admire)
+  const lastNpcSignalSeqRef = useRef(npcSignal?.seq ?? 0);
+  useEffect(() => {
+    if (!npcSignal || npcSignal.seq <= lastNpcSignalSeqRef.current) return;
+    lastNpcSignalSeqRef.current = npcSignal.seq;
+    const sims = simsRef.current;
+    if (!sims) return;
+
+    const signalPopup: PopupKind =
+      npcSignal.kind === 'purchase'
+        ? 'star'
+        : npcSignal.kind === 'autobrew'
+          ? 'steam'
+          : 'heart';
+    const signalColor =
+      npcSignal.kind === 'purchase'
+        ? '#FFE07D'
+        : npcSignal.kind === 'autobrew'
+          ? '#FFE5A8'
+          : '#FF8FAB';
+
+    let changed = false;
+    sims.forEach((sim, idx) => {
+      if (sim.phase === 'waiting') return;
+      if (sim.x < -20 || sim.x > 820) return;
+      if (sim.popupKind === 'tip' && sim.reactTimer > 0.2) return;
+
+      const useTipLabel =
+        idx === 0 &&
+        Boolean(npcSignal.label) &&
+        (npcSignal.kind === 'purchase' || npcSignal.kind === 'autobrew');
+
+      sim.reactDuration = 1.35;
+      sim.reactTimer = 1.35;
+      sim.reactIntensity = npcSignal.kind === 'purchase' ? 3 : 2;
+      sim.popupKind = useTipLabel ? 'tip' : signalPopup;
+      sim.popupColor = useTipLabel ? '#FFE07D' : signalColor;
+      if (useTipLabel && npcSignal.label) {
+        sim.tipLabel = npcSignal.label;
+      }
+      if (sim.phase === 'paused' && !sim.order) {
+        sim.pauseTimer = Math.max(sim.pauseTimer, 2.6);
+      }
+      changed = true;
+    });
+
+    if (changed) {
+      setSnapshots(snapshotSims(sims));
+    }
+  }, [npcSignal]);
+
   // Fixed-rate clamped-dt animation loop mutating SVG DOM transforms & patience rings directly
   useEffect(() => {
     const prefersReduced =
@@ -477,7 +636,12 @@ export function CafeCustomers({
           if (sim.phase === 'waiting') {
             sim.waitTimer -= dt;
             if (sim.waitTimer <= 0) {
-              const spot = pickSpotForSlot(sim.slotIndex, stageLayoutRef.current);
+              const spot = pickSpotForSlot(
+                sim.slotIndex,
+                stageLayoutRef.current,
+                seatingOffsetXRef.current,
+                layoutRef.current?.seating
+              );
               sim.appearance = createRandomAppearance(spot.scaleBoost);
               sim.x = spot.enterX;
               sim.y = spot.y;
@@ -507,13 +671,24 @@ export function CafeCustomers({
                 const newOrder = createCustomerOrder(
                   sim.slotIndex,
                   nextOrderUid++,
-                  otherDrinks
+                  otherDrinks,
+                  Math.random,
+                  { patienceBonusSec: activeStatsRef.current?.patienceBonusSec ?? 0 }
                 );
                 sim.order = newOrder;
                 sim.pauseTimer = newOrder.maxPatience;
               } else {
                 sim.order = null;
-                sim.pauseTimer = 6 + Math.random() * 4.5;
+                const upgradedSeating =
+                  Boolean(layoutRef.current?.seating && layoutRef.current.seating !== 'seat-stools');
+                sim.pauseTimer = (upgradedSeating ? 7.5 : 6) + Math.random() * 4.5;
+                if (sim.slotIndex === 1 && upgradedSeating && Math.random() < 0.75) {
+                  sim.reactDuration = 1.15;
+                  sim.reactTimer = 1.15;
+                  sim.reactIntensity = 2;
+                  sim.popupKind = 'heart';
+                  sim.popupColor = '#FF8FAB';
+                }
               }
               discreteChanged = true;
             } else {
@@ -694,7 +869,15 @@ export function CafeCustomers({
         const a = entry.appearance;
         const activeOrder =
           entry.order && entry.order.status === 'active' ? entry.order : null;
-        const drinkInfo = activeOrder ? DRINKS[activeOrder.drink] : null;
+        const drinkInfo = activeOrder
+          ? levelId !== undefined
+            ? getDrinkMetaForLevel(levelId, activeOrder.drink)
+            : DRINKS[activeOrder.drink]
+          : null;
+        const tipPreviewScore = computeCustomerTipReward(1, {
+          tipBonusPct: activeStats?.tipBonusPct ?? 0,
+          goldenMultiplier: goldenTipActive ? 2 : 1,
+        }).bonusScore;
 
         return (
           <g
@@ -1060,7 +1243,7 @@ export function CafeCustomers({
                   letterSpacing="0.4"
                   fontFamily="Plus Jakarta Sans, sans-serif"
                 >
-                  +500 TIP
+                  +{tipPreviewScore} TIP
                 </text>
               </g>
             )}

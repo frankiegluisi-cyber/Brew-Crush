@@ -27,8 +27,12 @@ import { DecoratorShop } from './components/DecoratorShop';
 import { MatchBoard } from './components/MatchBoard';
 import { GuideModal, LeaderboardModal, ResultModal } from './components/Modals';
 import { ThemeBackground } from './components/ThemeBackground';
-import { DRINKS, getTargetIconDataUri } from './data/drinks';
+import {
+  getDrinkMetaForLevel,
+  getTargetIconDataUriForLevel,
+} from './data/drinkSets';
 import { getLevelById, LEVELS } from './data/levels';
+import { computeActiveCafeStats } from './game/decorStats';
 import { LeaderboardService } from './services/LeaderboardService';
 import type {
   AppView,
@@ -37,6 +41,7 @@ import type {
   DrinkType,
   LevelEndSummary,
   LiveHudState,
+  NpcSignal,
   SaveData,
   SeatingArrangement,
   TargetKey,
@@ -45,6 +50,8 @@ import type {
 
 export default function App() {
   const [save, setSave] = useState<SaveData>(() => LeaderboardService.load());
+  const saveRef = useRef<SaveData>(save);
+  saveRef.current = save;
   const soundRef = useRef<SoundEngine | null>(null);
   if (!soundRef.current) {
     soundRef.current = new SoundEngine(save.audio);
@@ -95,6 +102,19 @@ export default function App() {
     score: number;
     moves: number;
   } | null>(null);
+  const [npcSignal, setNpcSignal] = useState<NpcSignal | null>(null);
+  const [goldenTipActive, setGoldenTipActive] = useState(false);
+
+  const emitNpcSignal = useCallback(
+    (kind: NpcSignal['kind'], label?: string) => {
+      setNpcSignal((prev) => ({
+        seq: (prev?.seq ?? 0) + 1,
+        kind,
+        label,
+      }));
+    },
+    []
+  );
 
   // Track wide desktop landscape (>= 1024px) vs portrait/tablet Café Counter Strip stage
   const [isDesktopStage, setIsDesktopStage] = useState<boolean>(() =>
@@ -203,6 +223,15 @@ export default function App() {
     () => LeaderboardService.getSortedLeaderboard(save),
     [save]
   );
+  const activeCafeStats = useMemo(
+    () =>
+      computeActiveCafeStats(
+        save.cafeLayout,
+        save.ownedDecorIds,
+        save.autoBrewLevel ?? 0
+      ),
+    [save.cafeLayout, save.ownedDecorIds, save.autoBrewLevel]
+  );
 
   // Next recommended playable level for quick-play CTA
   const nextPlayableLevelId = useMemo(() => {
@@ -237,9 +266,10 @@ export default function App() {
       setCurrentTrackName(nextTrack);
       setActiveLevelId(levelId);
       setLevelEndSummary(null);
+      setGoldenTipActive(false);
       const cfg = getLevelById(levelId);
       setHud({
-        movesLeft: cfg.moves,
+        movesLeft: cfg.moves + activeCafeStats.bonusMoves,
         score: 0,
         targetsCollected: {},
         lastBumpedTarget: null,
@@ -250,7 +280,7 @@ export default function App() {
       setRunKey((k) => k + 1);
       setView('playing');
     },
-    [sound]
+    [sound, activeCafeStats.bonusMoves]
   );
 
   // Support ?autostart=1 (and optional ?level=N) for instant launch into active gameplay
@@ -278,25 +308,23 @@ export default function App() {
       bonusPoints: number;
     }) => {
       if (result.won) {
-        setSave((prev) => {
-          const rec = LeaderboardService.recordLevelCompletion(
-            prev,
-            activeLevelId,
-            result.score,
-            result.stars
-          );
-          setLevelEndSummary({
-            won: true,
-            levelId: activeLevelId,
-            score: result.score,
-            stars: result.stars,
-            previousBestStars: rec.previousBestStars,
-            newlyEarnedStars: rec.newlyEarnedStars,
-            movesRemaining: result.movesRemaining,
-            bonusPoints: result.bonusPoints,
-            isNewBestScore: rec.isNewBestScore,
-          });
-          return rec.nextSave;
+        const rec = LeaderboardService.recordLevelCompletion(
+          saveRef.current,
+          activeLevelId,
+          result.score,
+          result.stars
+        );
+        setSave(rec.nextSave);
+        setLevelEndSummary({
+          won: true,
+          levelId: activeLevelId,
+          score: result.score,
+          stars: result.stars,
+          previousBestStars: rec.previousBestStars,
+          newlyEarnedStars: rec.newlyEarnedStars,
+          movesRemaining: result.movesRemaining,
+          bonusPoints: result.bonusPoints,
+          isNewBestScore: rec.isNewBestScore,
         });
       } else {
         setLevelEndSummary({
@@ -304,7 +332,7 @@ export default function App() {
           levelId: activeLevelId,
           score: result.score,
           stars: 0,
-          previousBestStars: save.levelProgress[activeLevelId]?.stars ?? 0,
+          previousBestStars: saveRef.current.levelProgress[activeLevelId]?.stars ?? 0,
           newlyEarnedStars: 0,
           movesRemaining: 0,
           bonusPoints: 0,
@@ -312,7 +340,7 @@ export default function App() {
         });
       }
     },
-    [activeLevelId, save.levelProgress]
+    [activeLevelId]
   );
 
   // Café Decorator Actions
@@ -334,8 +362,49 @@ export default function App() {
     }
     sound.playDecorPurchase();
     setSave(res.nextSave);
+    emitNpcSignal('purchase', 'New Decor!');
     showToast('Unlocked & placed in your café!');
   };
+
+  const handlePurchaseAutoBrew = () => {
+    sound.unlock();
+    const res = LeaderboardService.purchaseAutoBrewUpgrade(save);
+    if (!res.ok) {
+      showToast(res.reason ?? 'Not enough Stars yet!');
+      sound.playInvalidSwap();
+      return;
+    }
+    sound.playDecorPurchase();
+    setSave(res.nextSave);
+    emitNpcSignal('purchase', `Auto-Brew Lv ${res.nextSave.autoBrewLevel ?? 0}`);
+    showToast(`Auto-Brew Station upgraded to Lv ${res.nextSave.autoBrewLevel ?? 0}!`);
+  };
+
+  const handlePurchaseAbility = (abilityId: string) => {
+    sound.unlock();
+    const res = LeaderboardService.purchaseAbility(save, abilityId);
+    if (!res.ok) {
+      showToast(res.reason ?? 'Not enough Stars yet!');
+      sound.playInvalidSwap();
+      return;
+    }
+    sound.playDecorPurchase();
+    setSave(res.nextSave);
+    emitNpcSignal('purchase', 'Ability Unlocked!');
+    showToast('Barista ability unlocked!');
+  };
+
+  const handleAutoBrewPour = useCallback(
+    (info: { cupsPoured: number; zappedIce: boolean; drink?: DrinkType }) => {
+      emitNpcSignal('autobrew', `Auto-Brew +${info.cupsPoured}`);
+      setCafeReaction((prev) => ({
+        seq: prev.seq + 1,
+        intensity: info.zappedIce ? 3 : 2,
+        color: '#FFE07D',
+      }));
+    },
+    [emitNpcSignal]
+  );
 
   const handleEquipDecor = (decorId: string) => {
     sound.unlock();
@@ -384,6 +453,10 @@ export default function App() {
             orderResetKey={runKey}
             matchedDrinkEvent={matchedDrinkEvent}
             onOrderFulfilled={handleCustomerOrderFulfilled}
+            activeStats={activeCafeStats}
+            npcSignal={npcSignal}
+            goldenTipActive={goldenTipActive}
+            levelId={activeLevel.id}
           />
         </div>
       )}
@@ -644,6 +717,8 @@ export default function App() {
                   playerName={save.playerName}
                   interactive
                   onSelectSlot={(slot) => openDecoratorAt(slot)}
+                  activeStats={activeCafeStats}
+                  npcSignal={npcSignal}
                 />
               </div>
 
@@ -787,11 +862,11 @@ export default function App() {
                         <div className="flex flex-wrap items-center gap-2.5 mt-3">
                           {Object.entries(lvl.targets).map(([key, goal]) => {
                             const targetKey = key as TargetKey;
-                            const iconUri = getTargetIconDataUri(targetKey);
+                            const iconUri = getTargetIconDataUriForLevel(lvl.id, targetKey);
                             const label =
                               targetKey === 'ice'
                                 ? 'Frosted Ice'
-                                : DRINKS[targetKey].shortName;
+                                : getDrinkMetaForLevel(lvl.id, targetKey).shortName;
                             return (
                               <div
                                 key={key}
@@ -843,10 +918,15 @@ export default function App() {
             availableStars={availableStars}
             totalStarsEarned={totalStarsEarned}
             spentStars={spentStars}
+            autoBrewLevel={save.autoBrewLevel ?? 0}
+            unlockedAbilityIds={save.unlockedAbilityIds ?? []}
+            npcSignal={npcSignal}
             initialCategory={decoratorInitialCategory}
             onPurchase={handlePurchaseDecor}
             onEquip={handleEquipDecor}
             onSetArrangement={handleSetArrangement}
+            onPurchaseAutoBrew={handlePurchaseAutoBrew}
+            onPurchaseAbility={handlePurchaseAbility}
             onResetDecor={handleResetDecor}
             onBackToLobby={() => setView('lobby')}
           />
@@ -881,11 +961,11 @@ export default function App() {
                   const done = collected >= (goal ?? 0);
                   const isArriving =
                     arrivePulse.target === targetKey && arrivePulse.seq > 0;
-                  const iconUri = getTargetIconDataUri(targetKey);
+                  const iconUri = getTargetIconDataUriForLevel(activeLevel.id, targetKey);
                   const label =
                     targetKey === 'ice'
                       ? 'Frosted Ice'
-                      : DRINKS[targetKey].shortName;
+                      : getDrinkMetaForLevel(activeLevel.id, targetKey).shortName;
 
                   return (
                     <div
@@ -996,6 +1076,10 @@ export default function App() {
                   orderResetKey={runKey}
                   matchedDrinkEvent={matchedDrinkEvent}
                   onOrderFulfilled={handleCustomerOrderFulfilled}
+                  activeStats={activeCafeStats}
+                  npcSignal={npcSignal}
+                  goldenTipActive={goldenTipActive}
+                  levelId={activeLevel.id}
                 />
               </div>
             )}
@@ -1020,6 +1104,11 @@ export default function App() {
                 onTargetArrive={handleTargetArrive}
                 onDrinksMatched={handleDrinksMatched}
                 customerBonus={customerBonus}
+                cafeStats={activeCafeStats}
+                autoBrewLevel={save.autoBrewLevel ?? 0}
+                unlockedAbilityIds={save.unlockedAbilityIds ?? []}
+                onAutoBrewPour={handleAutoBrewPour}
+                onGoldenTipActivated={setGoldenTipActive}
                 onLevelFinish={handleLevelFinish}
               />
             </div>

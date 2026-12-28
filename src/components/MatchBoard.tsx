@@ -6,6 +6,16 @@ import {
   GOLDEN_BEAN_DATA_URI,
   ICE_ICON_DATA_URI,
 } from '../data/drinks';
+import { getDrinkMetaForLevel } from '../data/drinkSets';
+import {
+  BARISTA_ABILITIES,
+  computeBrewChargeGain,
+  getAutoBrewTier,
+  MAX_BREW_CHARGE,
+  shouldTriggerAutoBrew,
+  type BaristaAbilityId,
+  type DecorStats,
+} from '../game/decorStats';
 import {
   cellKey,
   evalQuadBezier,
@@ -38,6 +48,15 @@ interface MatchBoardProps {
   onTargetArrive?: (target: TargetKey) => void;
   onDrinksMatched?: (counts: Partial<Record<DrinkType, number>>) => void;
   customerBonus?: { seq: number; score: number; moves: number } | null;
+  cafeStats?: DecorStats;
+  autoBrewLevel?: number;
+  unlockedAbilityIds?: string[];
+  onAutoBrewPour?: (info: {
+    cupsPoured: number;
+    zappedIce: boolean;
+    drink?: DrinkType;
+  }) => void;
+  onGoldenTipActivated?: (active: boolean) => void;
   onLevelFinish: (result: {
     won: boolean;
     score: number;
@@ -141,6 +160,11 @@ export function MatchBoard({
   onTargetArrive,
   onDrinksMatched,
   customerBonus = null,
+  cafeStats,
+  autoBrewLevel = 0,
+  unlockedAbilityIds = [],
+  onAutoBrewPour,
+  onGoldenTipActivated,
   onLevelFinish,
 }: MatchBoardProps) {
   const trayRef = useRef<HTMLDivElement | null>(null);
@@ -154,11 +178,27 @@ export function MatchBoard({
   const runTokenRef = useRef(0);
 
   const scoreRef = useRef(0);
-  const movesRef = useRef(level.moves);
+  const movesRef = useRef(level.moves + (cafeStats?.bonusMoves ?? 0));
   const targetsRef = useRef<Partial<Record<TargetKey, number>>>({});
   const bumpSeqRef = useRef(0);
   const lastBumpedRef = useRef<TargetKey | null>(null);
   const comboRef = useRef(0);
+
+  const cafeStatsRef = useRef(cafeStats);
+  cafeStatsRef.current = cafeStats;
+  const autoBrewLevelRef = useRef(autoBrewLevel);
+  autoBrewLevelRef.current = autoBrewLevel;
+  const onAutoBrewPourRef = useRef(onAutoBrewPour);
+  onAutoBrewPourRef.current = onAutoBrewPour;
+  const onGoldenTipActivatedRef = useRef(onGoldenTipActivated);
+  onGoldenTipActivatedRef.current = onGoldenTipActivated;
+
+  const autoBrewMovesRef = useRef(0);
+  const pendingMoveForAutoBrewRef = useRef(false);
+  const brewChargeRef = useRef(0);
+  const [brewCharge, setBrewCharge] = useState(0);
+  const goldenTipArmedRef = useRef(false);
+  const [goldenTipArmed, setGoldenTipArmed] = useState(false);
 
   const dragRef = useRef<{
     row: number;
@@ -245,10 +285,11 @@ export function MatchBoard({
     const keys: TargetKey[] = [...DRINK_TYPES, 'ice'];
     keys.forEach((k) => {
       const img = new Image();
-      img.src = k === 'ice' ? ICE_ICON_DATA_URI : DRINKS[k].dataUri;
+      img.src =
+        k === 'ice' ? ICE_ICON_DATA_URI : getDrinkMetaForLevel(level.id, k).dataUri;
       iconImagesRef.current[k] = img;
     });
-  }, []);
+  }, [level.id]);
 
   const syncTiles = useCallback(() => {
     const list: Tile[] = [];
@@ -274,9 +315,12 @@ export function MatchBoard({
     });
   }, [onHudChange]);
 
+  const [isBoardIdle, setIsBoardIdle] = useState(true);
+
   const setFsm = useCallback(
     (next: BoardFSMState) => {
       fsmRef.current = next;
+      setIsBoardIdle(next === 'IDLE');
       if (next === 'BONUS_RUSH') {
         setFeverLevel(3);
       } else if (next === 'IDLE' || next === 'LEVEL_END') {
@@ -848,6 +892,11 @@ export function MatchBoard({
     if (customerBonus.moves > 0) {
       movesRef.current += customerBonus.moves;
     }
+    if (goldenTipArmedRef.current) {
+      goldenTipArmedRef.current = false;
+      setGoldenTipArmed(false);
+      onGoldenTipActivatedRef.current?.(false);
+    }
     spawnShockwave(3.5, 3.5, 0.34, '#FFE07D', true);
     spawnFlash(3.5, 3.5, 0.28, '#FFD859');
     showComboBanner(
@@ -1190,8 +1239,26 @@ export function MatchBoard({
     if (poppedCount > 0) {
       const centerR = avgR / poppedCount;
       const centerC = avgC / poppedCount;
-      const pts = Math.round(poppedCount * 60 * (1 + (comboMultiplier - 1) * 0.45));
+      const scoreBonusPct = cafeStatsRef.current?.scoreBonusPct ?? 0;
+      const pts = Math.round(
+        poppedCount * 60 * (1 + (comboMultiplier - 1) * 0.45) * (1 + scoreBonusPct / 100)
+      );
       scoreRef.current += pts;
+
+      if (fsmRef.current !== 'BONUS_RUSH') {
+        const gain = computeBrewChargeGain(
+          poppedCount,
+          comboMultiplier,
+          cafeStatsRef.current?.brewChargePct ?? 0
+        );
+        if (gain > 0) {
+          brewChargeRef.current = Math.min(
+            MAX_BREW_CHARGE,
+            brewChargeRef.current + gain
+          );
+          setBrewCharge(brewChargeRef.current);
+        }
+      }
 
       // Double-ring shockwaves & vivid espresso-bar accent flash for big matches / cascades
       if (comboMultiplier >= 2 || poppedCount >= 4 || firedSpecials > 0) {
@@ -1623,6 +1690,65 @@ export function MatchBoard({
       if (isStale(token)) return;
     }
 
+    if (pendingMoveForAutoBrewRef.current) {
+      pendingMoveForAutoBrewRef.current = false;
+      if (autoBrewLevelRef.current > 0) {
+        autoBrewMovesRef.current += 1;
+        if (shouldTriggerAutoBrew(autoBrewMovesRef.current, autoBrewLevelRef.current)) {
+          autoBrewMovesRef.current = 0;
+          const tier = getAutoBrewTier(autoBrewLevelRef.current);
+          const incompleteDrinks = Object.entries(level.targets)
+            .filter(
+              ([k, goal]) =>
+                k !== 'ice' &&
+                goal !== undefined &&
+                (targetsRef.current[k as TargetKey] ?? 0) < goal
+            )
+            .map(([k]) => k as DrinkType);
+          const pourDrink =
+            incompleteDrinks.length > 0
+              ? incompleteDrinks[Math.floor(Math.random() * incompleteDrinks.length)]!
+              : randomDrink();
+
+          for (let cIdx = 0; cIdx < tier.cupsPoured; cIdx++) {
+            recordTarget(pourDrink, 3, 3);
+          }
+          onDrinksMatchedRef.current?.({ [pourDrink]: tier.cupsPoured });
+          scoreRef.current += tier.cupsPoured * 90;
+          spawnBurst(3, 3, DRINKS[pourDrink].particleColors, true);
+          spawnFloatText(3, 3, `AUTO-BREW +${tier.cupsPoured}!`, '#FFE07D');
+          sound.playDecorEquip();
+
+          let zappedIce = false;
+          if (tier.zapsIce) {
+            outer: for (let r = 0; r < GRID_SIZE; r++) {
+              for (let c = 0; c < GRID_SIZE; c++) {
+                if (gridRef.current[r]?.[c]?.iced) {
+                  zappedIce = meltIceAt(r, c);
+                  if (zappedIce) break outer;
+                }
+              }
+            }
+          }
+          if (zappedIce) {
+            syncTiles();
+          }
+
+          onAutoBrewPourRef.current?.({
+            cupsPoured: tier.cupsPoured,
+            zappedIce,
+            drink: pourDrink,
+          });
+          emitHud();
+
+          if (areObjectivesComplete()) {
+            await runLastCallRush(token);
+            return;
+          }
+        }
+      }
+    }
+
     comboRef.current = 0;
     setFsm('IDLE');
     scheduleIdleHint(token);
@@ -1911,6 +2037,7 @@ export function MatchBoard({
 
     if (isSpecialCombo) {
       movesRef.current = Math.max(0, movesRef.current - 1);
+      pendingMoveForAutoBrewRef.current = true;
       emitHud();
       await runSpecialCombo(a, b, token);
       return;
@@ -1941,6 +2068,7 @@ export function MatchBoard({
     }
 
     movesRef.current = Math.max(0, movesRef.current - 1);
+    pendingMoveForAutoBrewRef.current = true;
     emitHud();
     await runCascadeLoop(token, [
       { r: r2, c: c2 },
@@ -1956,7 +2084,7 @@ export function MatchBoard({
     clearAllTrackedTimers();
 
     scoreRef.current = 0;
-    movesRef.current = level.moves;
+    movesRef.current = level.moves + (cafeStatsRef.current?.bonusMoves ?? 0);
     targetsRef.current = {};
     Object.keys(level.targets).forEach((k) => {
       targetsRef.current[k as TargetKey] = 0;
@@ -1964,6 +2092,13 @@ export function MatchBoard({
     lastBumpedRef.current = null;
     comboRef.current = 0;
     shakeTraumaRef.current = 0;
+    autoBrewMovesRef.current = 0;
+    pendingMoveForAutoBrewRef.current = false;
+    brewChargeRef.current = 0;
+    setBrewCharge(0);
+    goldenTipArmedRef.current = false;
+    setGoldenTipArmed(false);
+    onGoldenTipActivatedRef.current?.(false);
 
     fxParticlesRef.current = [];
     fxBeamsRef.current = [];
@@ -2119,6 +2254,69 @@ export function MatchBoard({
           ? 'transform 190ms cubic-bezier(0.34, 1.48, 0.64, 1)'
           : 'transform 160ms cubic-bezier(0.22, 0.9, 0.35, 1)';
 
+  const unlockedAbilities = BARISTA_ABILITIES.filter((a) =>
+    unlockedAbilityIds.includes(a.id)
+  );
+
+  const handleActivateAbility = async (abilityId: BaristaAbilityId) => {
+    if (fsmRef.current !== 'IDLE') return;
+    const ability = BARISTA_ABILITIES.find((a) => a.id === abilityId);
+    if (!ability || brewChargeRef.current < ability.chargeCost) return;
+    if (abilityId === 'golden-tip' && goldenTipArmedRef.current) return;
+
+    let surgeCandidates: Tile[] = [];
+    if (abilityId === 'espresso-surge') {
+      for (let r = 0; r < GRID_SIZE; r++) {
+        for (let c = 0; c < GRID_SIZE; c++) {
+          const t = gridRef.current[r]?.[c];
+          if (t && !t.iced && t.special === 'none') surgeCandidates.push(t);
+        }
+      }
+      if (surgeCandidates.length === 0) return;
+    }
+
+    sound.unlock();
+    const token = runTokenRef.current;
+    clearHintTimer();
+    setSelectedCell(null);
+    setDragVisual(null);
+
+    brewChargeRef.current = Math.max(0, brewChargeRef.current - ability.chargeCost);
+    setBrewCharge(brewChargeRef.current);
+
+    if (abilityId === 'espresso-surge') {
+      const picked =
+        surgeCandidates[Math.floor(Math.random() * surgeCandidates.length)]!;
+      picked.special = Math.random() > 0.5 ? 'line-h' : 'line-v';
+      syncTiles();
+      sound.playLineBlaster();
+      spawnShockwave(picked.row, picked.col, 0.28, '#FFE08A', true);
+      spawnFloatText(picked.row, picked.col, 'SURGE!', '#FFE08A');
+      scheduleIdleHint(token);
+      return;
+    }
+
+    if (abilityId === 'golden-tip') {
+      goldenTipArmedRef.current = true;
+      setGoldenTipArmed(true);
+      onGoldenTipActivatedRef.current?.(true);
+      scoreRef.current += 250;
+      sound.playCustomerTip(true);
+      spawnShockwave(3.5, 3.5, 0.34, '#FFE07D', true);
+      spawnFloatText(3.5, 3.5, '2× TIP READY! +250', '#FFE07D');
+      emitHud();
+      scheduleIdleHint(token);
+      return;
+    }
+
+    if (abilityId === 'free-shuffle') {
+      await shuffleBoardForDeadlock(token);
+      if (isStale(token)) return;
+      setFsm('IDLE');
+      scheduleIdleHint(token);
+    }
+  };
+
   const feverClass =
     feverLevel === 3
       ? 'bc-tray-fever-rush'
@@ -2129,7 +2327,7 @@ export function MatchBoard({
           : '';
 
   return (
-    <div className="relative flex items-center justify-center w-full h-full">
+    <div className="relative flex flex-col items-center justify-center gap-2 w-full h-full">
       {/* Viewport-spanning Canvas for Bezier Flying Matched Objective Particles */}
       <canvas
         ref={flyCanvasRef}
@@ -2147,8 +2345,8 @@ export function MatchBoard({
             'linear-gradient(145deg, rgba(66, 42, 28, 0.92), rgba(32, 20, 13, 0.96))',
           boxShadow:
             '0 22px 56px rgba(0,0,0,0.65), inset 0 1px 0 rgba(255, 224, 178, 0.22)',
-          width: 'min(93vw, 57vh, 520px)',
-          height: 'min(93vw, 57vh, 520px)',
+          width: 'min(93vw, 52vh, 504px)',
+          height: 'min(93vw, 52vh, 504px)',
         }}
       >
         {/* Interactive 8x8 Grid Surface */}
@@ -2217,14 +2415,15 @@ export function MatchBoard({
               .join(' ');
 
             const yRows = tile.row - (tile.spawnOffsetRows ?? 0);
+            const drinkMeta = getDrinkMetaForLevel(level.id, tile.type);
             const imgSrc =
               tile.special === 'golden'
                 ? GOLDEN_BEAN_DATA_URI
-                : DRINKS[tile.type].dataUri;
+                : drinkMeta.dataUri;
             const imgAlt =
               tile.special === 'golden'
                 ? 'Golden Roast Bean'
-                : DRINKS[tile.type].name;
+                : drinkMeta.name;
 
             const baseTransform = `translate3d(${tile.col * 100}%, ${yRows * 100}%, 0)`;
             const fullTransform = isDragging
@@ -2308,6 +2507,70 @@ export function MatchBoard({
                 </p>
               </div>
             </div>
+          )}
+        </div>
+      </div>
+
+      {/* Slim Single-Row Brew Charge Meter + Unlocked Barista Abilities */}
+      <div
+        data-testid="brew-charge-bar"
+        className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-xl bg-[#24160F]/92 border border-amber-200/20 shadow-lg"
+        style={{ width: 'min(93vw, 52vh, 504px)' }}
+      >
+        <div className="flex-1 min-w-[90px] flex flex-col gap-1">
+          <div className="flex items-center justify-between text-[10px] font-bold">
+            <span className="text-amber-200/90 uppercase tracking-wider">
+              Brew Charge
+            </span>
+            <span className="font-mono-num text-amber-300">
+              {brewCharge}/{MAX_BREW_CHARGE}
+            </span>
+          </div>
+          <div className="h-2 rounded-full bg-black/45 overflow-hidden border border-amber-200/15">
+            <div
+              className="h-full rounded-full transition-all duration-300"
+              style={{
+                width: `${Math.min(100, Math.round((brewCharge / MAX_BREW_CHARGE) * 100))}%`,
+                background: 'linear-gradient(90deg, #D9822B, #FFE07D)',
+              }}
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {unlockedAbilities.length > 0 ? (
+            unlockedAbilities.map((ability) => {
+              const isArmed = ability.id === 'golden-tip' && goldenTipArmed;
+              const ready =
+                !isArmed && isBoardIdle && brewCharge >= ability.chargeCost;
+              return (
+                <button
+                  key={ability.id}
+                  type="button"
+                  disabled={!ready}
+                  onClick={() => void handleActivateAbility(ability.id)}
+                  title={`${ability.name} (${ability.chargeCost} Charge): ${ability.description}`}
+                  className={`min-h-[44px] px-2.5 rounded-lg text-[11px] font-bold border transition-colors whitespace-nowrap flex items-center gap-1 ${
+                    isArmed
+                      ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+                      : ready
+                        ? 'bg-amber-500 hover:bg-amber-400 text-[#1A100A] border-amber-300 cursor-pointer shadow'
+                        : 'bg-white/5 text-amber-100/40 border-white/10 cursor-not-allowed'
+                  }`}
+                >
+                  <span>{ability.shortName}</span>
+                  <span className="font-mono-num text-[10px] opacity-80">
+                    {ability.chargeCost}⚡
+                  </span>
+                </button>
+              );
+            })
+          ) : (
+            <span className="min-h-[44px] inline-flex items-center px-2 text-[11px] text-amber-100/55 whitespace-nowrap">
+              {autoBrewLevel > 0
+                ? `Auto-Brew Lv ${autoBrewLevel}`
+                : 'Unlock Abilities in Shop'}
+            </span>
           )}
         </div>
       </div>

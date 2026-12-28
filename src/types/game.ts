@@ -60,6 +60,7 @@ export interface LevelConfig {
   starThresholds: [number, number, number];
   tip: string;
   accentHex: string;
+  drinkSet?: string;
 }
 
 export type DecorCategory = 'flooring' | 'espressoBar' | 'seating' | 'wallDecor';
@@ -117,6 +118,14 @@ export interface SaveData {
   ownedDecorIds: string[];
   cafeLayout: CafeLayout;
   audio: AudioSettings;
+  autoBrewLevel?: number;
+  unlockedAbilityIds?: string[];
+}
+
+export interface NpcSignal {
+  seq: number;
+  kind: 'purchase' | 'autobrew' | 'admire';
+  label?: string;
 }
 
 export interface LiveHudState {
