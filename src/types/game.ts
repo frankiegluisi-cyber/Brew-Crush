@@ -61,6 +61,11 @@ export interface LevelConfig {
   tip: string;
   accentHex: string;
   drinkSet?: string;
+  chapter?: string;
+  twist?: 'none' | 'double-frost' | 'coffee-spill' | 'vip-golden';
+  coffeeSpillCoords?: Array<[number, number]>;
+  doubleIceCoords?: Array<[number, number]>;
+  isDailyRush?: boolean;
 }
 
 export type DecorCategory = 'flooring' | 'espressoBar' | 'seating' | 'wallDecor';
@@ -120,11 +125,19 @@ export interface SaveData {
   audio: AudioSettings;
   autoBrewLevel?: number;
   unlockedAbilityIds?: string[];
+  ownedPetIds?: string[];
+  activePetId?: string | null;
+  petOutfitId?: string | null;
+  petAccessoryId?: string | null;
+  petBedId?: string | null;
+  petMoodShift?: number;
+  dailyRushSeed?: string;
+  bestDailyScore?: number;
 }
 
 export interface NpcSignal {
   seq: number;
-  kind: 'purchase' | 'autobrew' | 'admire';
+  kind: 'purchase' | 'autobrew' | 'admire' | 'pet';
   label?: string;
 }
 
@@ -148,4 +161,9 @@ export interface LevelEndSummary {
   movesRemaining: number;
   bonusPoints: number;
   isNewBestScore: boolean;
+  decorBonusPoints?: number;
+  autoBrewBonusPoints?: number;
+  tipBonusPoints?: number;
+  petBonusPoints?: number;
+  bonusMovesGranted?: number;
 }

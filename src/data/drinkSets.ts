@@ -6,19 +6,35 @@ import {
   type DrinkMeta,
 } from './drinks';
 
-export type DrinkSetId = 'morning' | 'iced' | 'seasonal' | 'artisan';
+export type DrinkSetId = 'morning' | 'iced' | 'seasonal' | 'artisan' | 'midnight';
 
 export const DRINK_SET_LABELS: Record<DrinkSetId, string> = {
   morning: 'Morning Classics',
   iced: 'Iced Bar',
   seasonal: 'Seasonal Roasts',
   artisan: 'Artisan Reserve',
+  midnight: 'Midnight Espresso Bar',
 };
 
-export function getDrinkSetIdForLevel(levelId: number): DrinkSetId {
-  if (levelId === 3 || levelId === 5) return 'iced';
-  if (levelId === 4) return 'seasonal';
-  if (levelId === 6 || levelId === 7) return 'artisan';
+const VALID_DRINK_SET_IDS = new Set<DrinkSetId>([
+  'morning',
+  'iced',
+  'seasonal',
+  'artisan',
+  'midnight',
+]);
+
+export function isValidDrinkSetId(id?: string): id is DrinkSetId {
+  return typeof id === 'string' && VALID_DRINK_SET_IDS.has(id as DrinkSetId);
+}
+
+export function getDrinkSetIdForLevel(levelId: number, explicitSet?: string): DrinkSetId {
+  if (isValidDrinkSetId(explicitSet)) return explicitSet;
+  if (levelId >= 1 && levelId <= 4) return 'morning';
+  if (levelId >= 5 && levelId <= 8) return 'iced';
+  if (levelId >= 9 && levelId <= 12) return 'seasonal';
+  if (levelId >= 13 && levelId <= 16) return 'artisan';
+  if (levelId >= 17 && levelId <= 20) return 'midnight';
   return 'morning';
 }
 
@@ -328,6 +344,102 @@ const ARTISAN_VANILLA_SVG = `<svg viewBox="8 6 84 90" xmlns="http://www.w3.org/2
   <path d="M50 42 L52 47 L57 49 L52 51 L50 56 L48 51 L43 49 L48 47 Z" fill="#FFFFFF"/>
 </svg>`;
 
+// ==================== ERA 5: MIDNIGHT ESPRESSO BAR (DARK ROAST & NEON GOLD) ====================
+
+const MIDNIGHT_MATCHA_SVG = `<svg viewBox="8 6 84 90" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <defs>
+    <linearGradient id="bc-midnight-matcha-glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4FFFB0"/>
+      <stop offset="48%" stop-color="#137A52"/>
+      <stop offset="100%" stop-color="#091C19"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="50" cy="89" rx="23" ry="4.5" fill="#05080C" fill-opacity="0.65"/>
+  <path d="M24 26 L76 26 L69 86 C68.5 89 61 91 50 91 C39 91 31.5 89 31 86 Z" fill="url(#bc-midnight-matcha-glass)" stroke="#F6C967" stroke-width="3"/>
+  <ellipse cx="50" cy="26" rx="26" ry="5.8" fill="#172326" stroke="#FFE07D" stroke-width="2.4"/>
+  <ellipse cx="50" cy="26" rx="19" ry="3.4" fill="#63F7B8"/>
+  <path d="M31 54 Q46 47 56 55 T70 53" fill="none" stroke="#FFE07D" stroke-width="2.4" stroke-linecap="round"/>
+  <circle cx="50" cy="69" r="6" fill="#0D2620" stroke="#7BFFCA" stroke-width="1.6"/>
+</svg>`;
+
+const MIDNIGHT_CARAMEL_SVG = `<svg viewBox="8 6 84 90" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <defs>
+    <linearGradient id="bc-midnight-caramel-glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFE082"/>
+      <stop offset="48%" stop-color="#C86D19"/>
+      <stop offset="100%" stop-color="#21100A"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="50" cy="89" rx="23" ry="4.5" fill="#05080C" fill-opacity="0.65"/>
+  <path d="M24 28 L76 28 L69 86 C68.5 89 61 91 50 91 C39 91 31.5 89 31 86 Z" fill="url(#bc-midnight-caramel-glass)" stroke="#F6C967" stroke-width="3"/>
+  <path d="M28 49 Q45 41 56 51 T72 48" fill="none" stroke="#FFE69E" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M31 68 Q48 75 69 66" fill="none" stroke="#F6C967" stroke-width="2.6" stroke-linecap="round"/>
+  <ellipse cx="50" cy="28" rx="26" ry="5.8" fill="#2A1810" stroke="#FFE07D" stroke-width="2.4"/>
+  <ellipse cx="50" cy="28" rx="18" ry="3.2" fill="#F8C864"/>
+</svg>`;
+
+const MIDNIGHT_BERRY_SVG = `<svg viewBox="8 6 84 90" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <defs>
+    <linearGradient id="bc-midnight-berry-glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FF6EA8"/>
+      <stop offset="52%" stop-color="#9E1148"/>
+      <stop offset="100%" stop-color="#1E0718"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="50" cy="89" rx="22" ry="4.5" fill="#05080C" fill-opacity="0.65"/>
+  <rect x="46" y="64" width="8" height="19" fill="#F6C967" stroke="#4D2E05" stroke-width="1.6"/>
+  <ellipse cx="50" cy="84" rx="20" ry="4.6" fill="#F6C967" stroke="#4D2E05" stroke-width="2"/>
+  <path d="M20 28 L80 28 C77 52 66 66 50 66 C34 66 23 52 20 28 Z" fill="url(#bc-midnight-berry-glass)" stroke="#FFE07D" stroke-width="3"/>
+  <ellipse cx="50" cy="28" rx="30" ry="6.2" fill="#280D22" stroke="#FFE07D" stroke-width="2.4"/>
+  <circle cx="43" cy="46" r="5" fill="#FFE07D" stroke="#4D2E05" stroke-width="1.4"/>
+  <circle cx="57" cy="50" r="4.5" fill="#FF9AC2" stroke="#4D2E05" stroke-width="1.4"/>
+</svg>`;
+
+const MIDNIGHT_COLDBREW_SVG = `<svg viewBox="8 6 84 90" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <defs>
+    <linearGradient id="bc-midnight-coldbrew-glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#7A4B31"/>
+      <stop offset="42%" stop-color="#28140C"/>
+      <stop offset="100%" stop-color="#0B0605"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="50" cy="89" rx="23" ry="4.5" fill="#05080C" fill-opacity="0.65"/>
+  <path d="M24 24 L76 24 L71 86 C70.5 89 62 91 50 91 C38 91 29.5 89 29 86 Z" fill="url(#bc-midnight-coldbrew-glass)" stroke="#F6C967" stroke-width="3"/>
+  <rect x="33" y="34" width="12" height="11" rx="2.5" transform="rotate(-12 39 39)" fill="#FFE07D" fill-opacity="0.28" stroke="#FFE07D" stroke-width="1.4"/>
+  <rect x="52" y="36" width="12" height="11" rx="2.5" transform="rotate(14 58 41)" fill="#FFE07D" fill-opacity="0.24" stroke="#FFE07D" stroke-width="1.4"/>
+  <path d="M29 58 Q46 50 56 59 T71 56" fill="none" stroke="#FFE07D" stroke-width="2.8" stroke-linecap="round"/>
+  <ellipse cx="50" cy="24" rx="26" ry="5.6" fill="#1D120E" stroke="#FFE07D" stroke-width="2.4"/>
+</svg>`;
+
+const MIDNIGHT_PUMPKIN_SVG = `<svg viewBox="8 6 84 90" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <defs>
+    <linearGradient id="bc-midnight-pumpkin-glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFB15E"/>
+      <stop offset="50%" stop-color="#C94B0A"/>
+      <stop offset="100%" stop-color="#290D04"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="50" cy="89" rx="23" ry="4.5" fill="#05080C" fill-opacity="0.65"/>
+  <path d="M23 28 L77 28 L70 86 C69.5 89 61 91 50 91 C39 91 30.5 89 30 86 Z" fill="url(#bc-midnight-pumpkin-glass)" stroke="#F6C967" stroke-width="3"/>
+  <ellipse cx="50" cy="28" rx="27" ry="6" fill="#2A1208" stroke="#FFE07D" stroke-width="2.4"/>
+  <circle cx="50" cy="58" r="9" fill="#1B0B06" stroke="#FFE07D" stroke-width="1.8"/>
+  <path d="M50 52 L52 56 L56 58 L52 60 L50 64 L48 60 L44 58 L48 56 Z" fill="#FFE07D"/>
+</svg>`;
+
+const MIDNIGHT_VANILLA_SVG = `<svg viewBox="8 6 84 90" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <defs>
+    <linearGradient id="bc-midnight-vanilla-glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#9CE0FF"/>
+      <stop offset="48%" stop-color="#2D6EB5"/>
+      <stop offset="100%" stop-color="#0B1933"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="50" cy="89" rx="22" ry="4.5" fill="#05080C" fill-opacity="0.65"/>
+  <path d="M24 29 L76 29 L69 86 C68.5 89 61 91 50 91 C39 91 31.5 89 31 86 Z" fill="url(#bc-midnight-vanilla-glass)" stroke="#FFE07D" stroke-width="3"/>
+  <path d="M22 29 C20 20 30 14 38 16 C42 10 54 10 58 16 C66 14 76 20 74 29 C68 35 28 35 22 29 Z" fill="#F2F8FF" stroke="#FFE07D" stroke-width="2.2"/>
+  <path d="M50 48 L52.5 54 L58.5 56.5 L52.5 59 L50 65 L47.5 59 L41.5 56.5 L47.5 54 Z" fill="#FFE07D"/>
+</svg>`;
+
 function withEraSvg(
   base: DrinkMeta,
   name: string,
@@ -369,16 +481,31 @@ export const DRINK_SETS: Record<DrinkSetId, Record<DrinkType, DrinkMeta>> = {
     pumpkin: withEraSvg(DRINKS.pumpkin, 'Reserve Spiced Mocha', 'Pumpkin', ARTISAN_PUMPKIN_SVG),
     vanilla: withEraSvg(DRINKS.vanilla, 'Cloud Affogato Coupe', 'Cloud', ARTISAN_VANILLA_SVG),
   },
+  midnight: {
+    matcha: withEraSvg(DRINKS.matcha, 'Neon Matcha Tonic', 'Matcha', MIDNIGHT_MATCHA_SVG),
+    caramel: withEraSvg(DRINKS.caramel, 'Midnight Gold Macchiato', 'Caramel', MIDNIGHT_CARAMEL_SVG),
+    berry: withEraSvg(DRINKS.berry, 'Velvet Hibiscus Fizz', 'Hibiscus', MIDNIGHT_BERRY_SVG),
+    coldbrew: withEraSvg(DRINKS.coldbrew, 'Obsidian Nitro Shot', 'Cold Brew', MIDNIGHT_COLDBREW_SVG),
+    pumpkin: withEraSvg(DRINKS.pumpkin, 'Ember Spiced Espresso', 'Pumpkin', MIDNIGHT_PUMPKIN_SVG),
+    vanilla: withEraSvg(DRINKS.vanilla, 'Moonlight Vanilla Cloud', 'Cloud', MIDNIGHT_VANILLA_SVG),
+  },
 };
 
-export function getDrinkMetaForLevel(levelId: number, drinkType: DrinkType): DrinkMeta {
-  const setId = getDrinkSetIdForLevel(levelId);
+export function getDrinkMetaForLevel(
+  levelId: number,
+  drinkType: DrinkType,
+  explicitSet?: string
+): DrinkMeta {
+  const setId = getDrinkSetIdForLevel(levelId, explicitSet);
   return DRINK_SETS[setId]?.[drinkType] ?? DRINKS[drinkType];
 }
 
 export function getTargetIconDataUriForLevel(
   levelId: number,
-  key: DrinkType | 'ice'
+  key: DrinkType | 'ice',
+  explicitSet?: string
 ): string {
-  return key === 'ice' ? ICE_ICON_DATA_URI : getDrinkMetaForLevel(levelId, key).dataUri;
+  return key === 'ice'
+    ? ICE_ICON_DATA_URI
+    : getDrinkMetaForLevel(levelId, key, explicitSet).dataUri;
 }

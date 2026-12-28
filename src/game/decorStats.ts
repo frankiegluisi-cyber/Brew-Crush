@@ -218,7 +218,8 @@ export function computeBrewChargeGain(
 export function computeActiveCafeStats(
   layout: CafeLayout,
   ownedDecorIds: string[],
-  autoBrewLevel = 0
+  autoBrewLevel = 0,
+  petBonus?: Partial<DecorStats>
 ): DecorStats {
   const equippedIds = [
     layout.flooring,
@@ -247,6 +248,15 @@ export function computeActiveCafeStats(
 
   const clampedAutoBrew = Math.max(0, Math.min(MAX_AUTO_BREW_LEVEL, Math.floor(autoBrewLevel || 0)));
   total.brewChargePct += clampedAutoBrew * 5;
+
+  if (petBonus) {
+    total.scoreBonusPct += Math.max(0, petBonus.scoreBonusPct ?? 0);
+    total.tipBonusPct += Math.max(0, petBonus.tipBonusPct ?? 0);
+    total.brewChargePct += Math.max(0, petBonus.brewChargePct ?? 0);
+    total.patienceBonusSec += Math.max(0, petBonus.patienceBonusSec ?? 0);
+    total.bonusMoves += Math.max(0, petBonus.bonusMoves ?? 0);
+  }
+
   total.bonusMoves = Math.min(4, total.bonusMoves);
 
   return total;

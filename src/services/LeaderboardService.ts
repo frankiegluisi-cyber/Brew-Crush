@@ -6,12 +6,23 @@ import {
 } from '../data/decorCatalog';
 import { LEVELS } from '../data/levels';
 import {
+  DEFAULT_PET_ACCESSORY_ID,
+  DEFAULT_PET_BED_ID,
+  DEFAULT_PET_OUTFIT_ID,
+  getPetAccessoryById,
+  getPetBedById,
+  getPetOutfitById,
+  isValidPetCatalogId,
+  isValidPetSpeciesId,
+} from '../data/petCatalog';
+import {
   getAbilityById,
   getAutoBrewTier,
   getAutoBrewTotalCost,
   isValidAbilityId,
   MAX_AUTO_BREW_LEVEL,
 } from '../game/decorStats';
+import { getPetSpentStars } from '../game/petStats';
 import type {
   AudioSettings,
   LeaderboardEntry,
@@ -30,6 +41,22 @@ const DEFAULT_AUDIO: AudioSettings = {
 
 /** Seeded local coffeehouse rivals so the leaderboard feels vibrant from Level 1 */
 const SEEDED_RIVALS: LeaderboardEntry[] = [
+  {
+    id: 'rival-midnight-sora',
+    name: 'Midnight Sora',
+    totalScore: 184500,
+    highestLevel: 20,
+    totalStars: 56,
+    updatedAt: 1735689600000,
+  },
+  {
+    id: 'rival-artisan-claire',
+    name: 'Artisan Claire',
+    totalScore: 112400,
+    highestLevel: 15,
+    totalStars: 41,
+    updatedAt: 1735689600000,
+  },
   {
     id: 'rival-roaster-kenji',
     name: 'Roaster Kenji',
@@ -76,6 +103,14 @@ export function createDefaultSave(): SaveData {
     audio: { ...DEFAULT_AUDIO },
     autoBrewLevel: 0,
     unlockedAbilityIds: [],
+    ownedPetIds: [],
+    activePetId: null,
+    petOutfitId: DEFAULT_PET_OUTFIT_ID,
+    petAccessoryId: DEFAULT_PET_ACCESSORY_ID,
+    petBedId: DEFAULT_PET_BED_ID,
+    petMoodShift: 0,
+    dailyRushSeed: '',
+    bestDailyScore: 0,
   };
 }
 
@@ -176,6 +211,51 @@ export function sanitizeSave(raw: unknown): SaveData {
   }
   const unlockedAbilityIds = Array.from(unlockedSet);
 
+  const ownedPetSet = new Set<string>();
+  if (Array.isArray(obj.ownedPetIds)) {
+    for (const id of obj.ownedPetIds) {
+      if (typeof id === 'string' && isValidPetCatalogId(id)) {
+        ownedPetSet.add(id);
+      }
+    }
+  }
+  const ownedPetIds = Array.from(ownedPetSet);
+
+  const activePetId =
+    typeof obj.activePetId === 'string' &&
+    isValidPetSpeciesId(obj.activePetId) &&
+    ownedPetSet.has(obj.activePetId)
+      ? obj.activePetId
+      : null;
+
+  const petOutfitId =
+    typeof obj.petOutfitId === 'string' && getPetOutfitById(obj.petOutfitId)
+      ? obj.petOutfitId
+      : DEFAULT_PET_OUTFIT_ID;
+
+  const petAccessoryId =
+    typeof obj.petAccessoryId === 'string' && getPetAccessoryById(obj.petAccessoryId)
+      ? obj.petAccessoryId
+      : DEFAULT_PET_ACCESSORY_ID;
+
+  const petBedId =
+    typeof obj.petBedId === 'string' && getPetBedById(obj.petBedId)
+      ? obj.petBedId
+      : DEFAULT_PET_BED_ID;
+
+  const rawMoodShift = Number(obj.petMoodShift);
+  const petMoodShift = Number.isFinite(rawMoodShift)
+    ? Math.max(0, Math.floor(rawMoodShift))
+    : 0;
+
+  const dailyRushSeed =
+    typeof obj.dailyRushSeed === 'string' ? obj.dailyRushSeed.trim().slice(0, 32) : '';
+
+  const rawBestDaily = Number(obj.bestDailyScore);
+  const bestDailyScore = Number.isFinite(rawBestDaily)
+    ? Math.max(0, Math.floor(rawBestDaily))
+    : 0;
+
   return {
     version: 2,
     playerName,
@@ -187,6 +267,14 @@ export function sanitizeSave(raw: unknown): SaveData {
     audio,
     autoBrewLevel,
     unlockedAbilityIds,
+    ownedPetIds,
+    activePetId,
+    petOutfitId,
+    petAccessoryId,
+    petBedId,
+    petMoodShift,
+    dailyRushSeed,
+    bestDailyScore,
   };
 }
 
@@ -236,7 +324,8 @@ export const LeaderboardService = {
       },
       0
     );
-    return decorSpent + autoBrewSpent + abilitySpent;
+    const petSpent = getPetSpentStars(data);
+    return decorSpent + autoBrewSpent + abilitySpent + petSpent;
   },
 
   getAvailableStars(data: SaveData): number {
@@ -479,6 +568,12 @@ export const LeaderboardService = {
       cafeLayout: { ...DEFAULT_CAFE_LAYOUT },
       autoBrewLevel: 0,
       unlockedAbilityIds: [],
+      ownedPetIds: [],
+      activePetId: null,
+      petOutfitId: DEFAULT_PET_OUTFIT_ID,
+      petAccessoryId: DEFAULT_PET_ACCESSORY_ID,
+      petBedId: DEFAULT_PET_BED_ID,
+      petMoodShift: 0,
     };
     this.save(nextSave);
     return nextSave;

@@ -171,18 +171,18 @@ test('parameterized customerOrders support patienceBonusSec, tipBonusPct, and go
   assert.equal(boostedTip.bonusScore, 1200);
 });
 
-test('drinkSets maps levels 1-7 to 4 eras with all 6 DrinkType keys and globally unique SVG IDs', () => {
+test('drinkSets maps levels 1-20 to 5 eras with all 6 DrinkType keys and globally unique SVG IDs', () => {
   const erasSeen = new Set<DrinkSetId>();
   for (const lvl of LEVELS) {
-    const era = getDrinkSetIdForLevel(lvl.id);
+    const era = getDrinkSetIdForLevel(lvl.id, lvl.drinkSet);
     erasSeen.add(era);
     for (const drink of DRINK_TYPES) {
-      const meta = getDrinkMetaForLevel(lvl.id, drink);
+      const meta = getDrinkMetaForLevel(lvl.id, drink, lvl.drinkSet);
       assert.equal(meta.type, drink);
       assert.ok(meta.dataUri.startsWith('data:image/svg+xml;charset=utf-8,'));
     }
   }
-  assert.equal(erasSeen.size, 4);
+  assert.equal(erasSeen.size, 5);
 
   // Fallback to DRINKS[drinkType] for unknown level
   assert.equal(getDrinkMetaForLevel(999, 'matcha').dataUri, DRINKS.matcha.dataUri);
@@ -192,7 +192,7 @@ test('drinkSets maps levels 1-7 to 4 eras with all 6 DrinkType keys and globally
   const idRegex = /\bid="([^"]+)"/g;
   const allSvgs = [
     ...DRINK_TYPES.map((t) => DRINKS[t].svg),
-    ...(['iced', 'seasonal', 'artisan'] as DrinkSetId[]).flatMap((era) =>
+    ...(['iced', 'seasonal', 'artisan', 'midnight'] as DrinkSetId[]).flatMap((era) =>
       DRINK_TYPES.map((t) => DRINK_SETS[era][t].svg)
     ),
     GOLDEN_BEAN_SVG,
