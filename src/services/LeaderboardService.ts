@@ -1,0 +1,435 @@
+import {
+  DECOR_CATALOG,
+  DEFAULT_CAFE_LAYOUT,
+  getDecorById,
+  STARTER_DECOR_IDS,
+} from '../data/decorCatalog';
+import { LEVELS } from '../data/levels';
+import type {
+  AudioSettings,
+  LeaderboardEntry,
+  SaveData,
+  SeatingArrangement,
+} from '../types/game';
+
+const STORAGE_KEY = 'brew_crush_save_v2';
+
+const DEFAULT_AUDIO: AudioSettings = {
+  musicMuted: false,
+  sfxMuted: false,
+  musicVolume: 0.55,
+  sfxVolume: 0.78,
+};
+
+/** Seeded local coffeehouse rivals so the leaderboard feels vibrant from Level 1 */
+const SEEDED_RIVALS: LeaderboardEntry[] = [
+  {
+    id: 'rival-roaster-kenji',
+    name: 'Roaster Kenji',
+    totalScore: 46800,
+    highestLevel: 7,
+    totalStars: 19,
+    updatedAt: 1735689600000,
+  },
+  {
+    id: 'rival-barista-maya',
+    name: 'Barista Maya',
+    totalScore: 29400,
+    highestLevel: 5,
+    totalStars: 14,
+    updatedAt: 1735689600000,
+  },
+  {
+    id: 'rival-espresso-elena',
+    name: 'Espresso Elena',
+    totalScore: 15800,
+    highestLevel: 3,
+    totalStars: 8,
+    updatedAt: 1735689600000,
+  },
+  {
+    id: 'rival-latte-lucas',
+    name: 'Latte Lucas',
+    totalScore: 6200,
+    highestLevel: 2,
+    totalStars: 4,
+    updatedAt: 1735689600000,
+  },
+];
+
+function createDefaultSave(): SaveData {
+  return {
+    version: 2,
+    playerName: 'Head Barista',
+    unlockAll: false,
+    levelProgress: {},
+    localRuns: [...SEEDED_RIVALS],
+    ownedDecorIds: [...STARTER_DECOR_IDS],
+    cafeLayout: { ...DEFAULT_CAFE_LAYOUT },
+    audio: { ...DEFAULT_AUDIO },
+  };
+}
+
+function sanitizeSave(raw: unknown): SaveData {
+  const base = createDefaultSave();
+  if (!raw || typeof raw !== 'object') return base;
+  const obj = raw as Partial<SaveData>;
+
+  const playerName =
+    typeof obj.playerName === 'string' && obj.playerName.trim().length > 0
+      ? obj.playerName.trim().slice(0, 22)
+      : base.playerName;
+
+  const unlockAll = typeof obj.unlockAll === 'boolean' ? obj.unlockAll : false;
+
+  const levelProgress: SaveData['levelProgress'] = {};
+  if (obj.levelProgress && typeof obj.levelProgress === 'object') {
+    for (const lvl of LEVELS) {
+      const entry = obj.levelProgress[lvl.id];
+      if (entry && typeof entry === 'object') {
+        levelProgress[lvl.id] = {
+          bestScore: Math.max(0, Math.floor(Number(entry.bestScore) || 0)),
+          stars: Math.min(3, Math.max(0, Math.floor(Number(entry.stars) || 0))),
+          completed: Boolean(entry.completed),
+        };
+      }
+    }
+  }
+
+  const validDecorIds = new Set(DECOR_CATALOG.map((d) => d.id));
+  const ownedSet = new Set<string>(STARTER_DECOR_IDS);
+  if (Array.isArray(obj.ownedDecorIds)) {
+    for (const id of obj.ownedDecorIds) {
+      if (typeof id === 'string' && validDecorIds.has(id)) {
+        ownedSet.add(id);
+      }
+    }
+  }
+  const ownedDecorIds = Array.from(ownedSet);
+
+  const rawLayout = obj.cafeLayout ?? DEFAULT_CAFE_LAYOUT;
+  const pickOwned = (id: unknown, fallback: string) =>
+    typeof id === 'string' && ownedSet.has(id) ? id : fallback;
+
+  const validArrangements: SeatingArrangement[] = ['cozy', 'window', 'lounge'];
+  const seatingArrangement = validArrangements.includes(
+    rawLayout.seatingArrangement as SeatingArrangement
+  )
+    ? (rawLayout.seatingArrangement as SeatingArrangement)
+    : DEFAULT_CAFE_LAYOUT.seatingArrangement;
+
+  const cafeLayout: SaveData['cafeLayout'] = {
+    flooring: pickOwned(rawLayout.flooring, DEFAULT_CAFE_LAYOUT.flooring),
+    espressoBar: pickOwned(rawLayout.espressoBar, DEFAULT_CAFE_LAYOUT.espressoBar),
+    seating: pickOwned(rawLayout.seating, DEFAULT_CAFE_LAYOUT.seating),
+    wallDecor: pickOwned(rawLayout.wallDecor, DEFAULT_CAFE_LAYOUT.wallDecor),
+    seatingArrangement,
+  };
+
+  const rawAudio = obj.audio ?? DEFAULT_AUDIO;
+  const audio: AudioSettings = {
+    musicMuted: Boolean(rawAudio.musicMuted),
+    sfxMuted: Boolean(rawAudio.sfxMuted),
+    musicVolume: Math.min(1, Math.max(0, Number(rawAudio.musicVolume ?? DEFAULT_AUDIO.musicVolume))),
+    sfxVolume: Math.min(1, Math.max(0, Number(rawAudio.sfxVolume ?? DEFAULT_AUDIO.sfxVolume))),
+  };
+
+  let localRuns: LeaderboardEntry[] = [...SEEDED_RIVALS];
+  if (Array.isArray(obj.localRuns) && obj.localRuns.length > 0) {
+    const cleaned = obj.localRuns
+      .filter((r) => r && typeof r.name === 'string')
+      .map((r) => ({
+        id: String(r.id || `run-${Math.random()}`),
+        name: r.name.slice(0, 22),
+        totalScore: Math.max(0, Math.floor(Number(r.totalScore) || 0)),
+        highestLevel: Math.min(LEVELS.length, Math.max(0, Math.floor(Number(r.highestLevel) || 0))),
+        totalStars: Math.min(LEVELS.length * 3, Math.max(0, Math.floor(Number(r.totalStars) || 0))),
+        isPlayer: Boolean(r.isPlayer),
+        updatedAt: Number(r.updatedAt) || Date.now(),
+      }));
+    if (cleaned.length > 0) {
+      localRuns = cleaned;
+    }
+  }
+
+  return {
+    version: 2,
+    playerName,
+    unlockAll,
+    levelProgress,
+    localRuns,
+    ownedDecorIds,
+    cafeLayout,
+    audio,
+  };
+}
+
+export const LeaderboardService = {
+  load(): SaveData {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) return createDefaultSave();
+      return sanitizeSave(JSON.parse(raw));
+    } catch {
+      return createDefaultSave();
+    }
+  },
+
+  save(data: SaveData): void {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    } catch {
+      // Ignore storage quota errors cleanly
+    }
+  },
+
+  getTotalStarsEarned(data: SaveData): number {
+    return LEVELS.reduce((sum, lvl) => sum + (data.levelProgress[lvl.id]?.stars ?? 0), 0);
+  },
+
+  getMaxPossibleStars(): number {
+    return LEVELS.length * 3;
+  },
+
+  getSpentStars(data: SaveData): number {
+    return data.ownedDecorIds.reduce((sum, id) => {
+      const item = getDecorById(id);
+      return sum + (item ? item.cost : 0);
+    }, 0);
+  },
+
+  getAvailableStars(data: SaveData): number {
+    return Math.max(0, this.getTotalStarsEarned(data) - this.getSpentStars(data));
+  },
+
+  getTotalScore(data: SaveData): number {
+    return LEVELS.reduce((sum, lvl) => sum + (data.levelProgress[lvl.id]?.bestScore ?? 0), 0);
+  },
+
+  getHighestCompletedLevel(data: SaveData): number {
+    let highest = 0;
+    for (const lvl of LEVELS) {
+      if (data.levelProgress[lvl.id]?.completed) {
+        highest = Math.max(highest, lvl.id);
+      }
+    }
+    return highest;
+  },
+
+  isLevelUnlocked(data: SaveData, levelId: number): boolean {
+    if (data.unlockAll || levelId <= 1) return true;
+    return Boolean(data.levelProgress[levelId - 1]?.completed);
+  },
+
+  getSortedLeaderboard(data: SaveData): LeaderboardEntry[] {
+    const playerTotalScore = this.getTotalScore(data);
+    const playerStars = this.getTotalStarsEarned(data);
+    const playerHighest = this.getHighestCompletedLevel(data);
+
+    const others = data.localRuns.filter((r) => !r.isPlayer);
+    const playerEntry: LeaderboardEntry = {
+      id: 'local-player',
+      name: data.playerName,
+      totalScore: playerTotalScore,
+      highestLevel: playerHighest,
+      totalStars: playerStars,
+      isPlayer: true,
+      updatedAt: Date.now(),
+    };
+
+    const all = [...others, playerEntry];
+    all.sort((a, b) => {
+      if (b.totalScore !== a.totalScore) return b.totalScore - a.totalScore;
+      if (b.totalStars !== a.totalStars) return b.totalStars - a.totalStars;
+      return b.highestLevel - a.highestLevel;
+    });
+    return all;
+  },
+
+  recordLevelCompletion(
+    data: SaveData,
+    levelId: number,
+    score: number,
+    stars: number
+  ): {
+    nextSave: SaveData;
+    previousBestStars: number;
+    newlyEarnedStars: number;
+    isNewBestScore: boolean;
+  } {
+    const prev = data.levelProgress[levelId];
+    const previousBestStars = prev?.stars ?? 0;
+    const previousBestScore = prev?.bestScore ?? 0;
+    const clampedStars = Math.min(3, Math.max(1, stars));
+
+    const bestStars = Math.max(previousBestStars, clampedStars);
+    const bestScore = Math.max(previousBestScore, score);
+    const newlyEarnedStars = Math.max(0, bestStars - previousBestStars);
+    const isNewBestScore = score > previousBestScore;
+
+    const nextProgress = {
+      ...data.levelProgress,
+      [levelId]: {
+        bestScore,
+        stars: bestStars,
+        completed: true,
+      },
+    };
+
+    const draft: SaveData = {
+      ...data,
+      levelProgress: nextProgress,
+    };
+
+    const updatedLeaderboard = this.getSortedLeaderboard(draft);
+    const nextSave: SaveData = {
+      ...draft,
+      localRuns: updatedLeaderboard,
+    };
+
+    this.save(nextSave);
+    void this.syncToCloudLeaderboard(nextSave);
+
+    return {
+      nextSave,
+      previousBestStars,
+      newlyEarnedStars,
+      isNewBestScore,
+    };
+  },
+
+  updatePlayerName(data: SaveData, name: string): SaveData {
+    const cleaned = name.trim().slice(0, 22) || 'Head Barista';
+    const next: SaveData = {
+      ...data,
+      playerName: cleaned,
+      localRuns: data.localRuns.map((entry) =>
+        entry.isPlayer ? { ...entry, name: cleaned, updatedAt: Date.now() } : entry
+      ),
+    };
+    this.save(next);
+    return next;
+  },
+
+  setUnlockAll(data: SaveData, unlockAll: boolean): SaveData {
+    const next: SaveData = { ...data, unlockAll };
+    this.save(next);
+    return next;
+  },
+
+  updateAudio(data: SaveData, audio: AudioSettings): SaveData {
+    const next: SaveData = { ...data, audio };
+    this.save(next);
+    return next;
+  },
+
+  purchaseDecor(
+    data: SaveData,
+    decorId: string
+  ): { ok: boolean; reason?: string; nextSave: SaveData } {
+    const item = getDecorById(decorId);
+    if (!item) return { ok: false, reason: 'Item not found.', nextSave: data };
+    if (data.ownedDecorIds.includes(decorId)) {
+      return { ok: true, nextSave: this.equipDecor(data, decorId) };
+    }
+    const available = this.getAvailableStars(data);
+    if (available < item.cost) {
+      return {
+        ok: false,
+        reason: `Need ${item.cost - available} more Star${item.cost - available === 1 ? '' : 's'} to unlock.`,
+        nextSave: data,
+      };
+    }
+
+    const nextSave: SaveData = {
+      ...data,
+      ownedDecorIds: [...data.ownedDecorIds, decorId],
+      cafeLayout: {
+        ...data.cafeLayout,
+        [item.category]: decorId,
+      },
+    };
+    this.save(nextSave);
+    return { ok: true, nextSave };
+  },
+
+  equipDecor(data: SaveData, decorId: string): SaveData {
+    const item = getDecorById(decorId);
+    if (!item || !data.ownedDecorIds.includes(decorId)) return data;
+    const nextSave: SaveData = {
+      ...data,
+      cafeLayout: {
+        ...data.cafeLayout,
+        [item.category]: decorId,
+      },
+    };
+    this.save(nextSave);
+    return nextSave;
+  },
+
+  setSeatingArrangement(data: SaveData, arrangement: SeatingArrangement): SaveData {
+    const nextSave: SaveData = {
+      ...data,
+      cafeLayout: {
+        ...data.cafeLayout,
+        seatingArrangement: arrangement,
+      },
+    };
+    this.save(nextSave);
+    return nextSave;
+  },
+
+  resetDecor(data: SaveData): SaveData {
+    const nextSave: SaveData = {
+      ...data,
+      ownedDecorIds: [...STARTER_DECOR_IDS],
+      cafeLayout: { ...DEFAULT_CAFE_LAYOUT },
+    };
+    this.save(nextSave);
+    return nextSave;
+  },
+
+  exportJSON(data: SaveData): string {
+    return JSON.stringify(data, null, 2);
+  },
+
+  importJSON(rawText: string): { ok: boolean; error?: string; save?: SaveData } {
+    try {
+      const parsed = JSON.parse(rawText);
+      if (!parsed || typeof parsed !== 'object') {
+        return { ok: false, error: 'Save file must be a valid JSON object.' };
+      }
+      const sanitized = sanitizeSave(parsed);
+      this.save(sanitized);
+      return { ok: true, save: sanitized };
+    } catch {
+      return { ok: false, error: 'Invalid JSON format. Please check your save export.' };
+    }
+  },
+
+  resetAll(): SaveData {
+    const fresh = createDefaultSave();
+    this.save(fresh);
+    return fresh;
+  },
+
+  /**
+   * =========================================================================
+   * CLOUD SYNC INTEGRATION HOOKS (Google Play Games Services / Firebase)
+   * =========================================================================
+   * Ready-to-wire extension points for adding cross-device cloud leaderboards:
+   *  - Firebase Firestore: Write `players/{uid}` with totalScore, totalStars,
+   *    highestLevel, and cafeLayout, then query top 50 ordered by totalScore.
+   *  - Google Play Games Services: Call `Games.getLeaderboardsClient().submitScore`
+   *    with `this.getTotalScore(data)` after each completed shift.
+   */
+  async syncToCloudLeaderboard(_data: SaveData): Promise<void> {
+    // Future hook: submit local progress to Google Play Games or Firebase Firestore.
+    return Promise.resolve();
+  },
+
+  async fetchCloudLeaderboard(): Promise<LeaderboardEntry[]> {
+    // Future hook: fetch global top baristas from cloud backend.
+    return Promise.resolve([]);
+  },
+};

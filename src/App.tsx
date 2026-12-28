@@ -1,0 +1,1080 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  BookOpen,
+  Check,
+  Coffee,
+  Lock,
+  Music,
+  Paintbrush,
+  Play,
+  RotateCcw,
+  SkipForward,
+  SlidersHorizontal,
+  Star,
+  Trophy,
+  Unlock,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { SoundEngine } from './audio/SoundEngine';
+import type {
+  CustomerOrderFulfilledEvent,
+  MatchedDrinkBatchEvent,
+} from './components/CafeCustomers';
+import { CafeLobbyScene } from './components/CafeLobbyScene';
+import { DecoratorShop } from './components/DecoratorShop';
+import { MatchBoard } from './components/MatchBoard';
+import { GuideModal, LeaderboardModal, ResultModal } from './components/Modals';
+import { ThemeBackground } from './components/ThemeBackground';
+import { DRINKS, getTargetIconDataUri } from './data/drinks';
+import { getLevelById, LEVELS } from './data/levels';
+import { LeaderboardService } from './services/LeaderboardService';
+import type {
+  AppView,
+  AudioSettings,
+  DecorCategory,
+  DrinkType,
+  LevelEndSummary,
+  LiveHudState,
+  SaveData,
+  SeatingArrangement,
+  TargetKey,
+  ThemeName,
+} from './types/game';
+
+export default function App() {
+  const [save, setSave] = useState<SaveData>(() => LeaderboardService.load());
+  const soundRef = useRef<SoundEngine | null>(null);
+  if (!soundRef.current) {
+    soundRef.current = new SoundEngine(save.audio);
+  }
+  const sound = soundRef.current;
+
+  const [view, setView] = useState<AppView>('lobby');
+  const [decoratorInitialCategory, setDecoratorInitialCategory] =
+    useState<DecorCategory>('espressoBar');
+  const [activeLevelId, setActiveLevelId] = useState<number>(1);
+  const [runKey, setRunKey] = useState<number>(1);
+  const [currentTrackName, setCurrentTrackName] = useState<string>(() =>
+    sound.getCurrentTrackName()
+  );
+
+  const [hud, setHud] = useState<LiveHudState>(() => {
+    const lv = getLevelById(1);
+    return {
+      movesLeft: lv.moves,
+      score: 0,
+      targetsCollected: {},
+      lastBumpedTarget: null,
+      bumpSeq: 0,
+      fsmState: 'IDLE',
+      comboCount: 0,
+    };
+  });
+
+  const [levelEndSummary, setLevelEndSummary] = useState<LevelEndSummary | null>(null);
+  const [showLeaderboard, setShowLeaderboard] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
+  const [showAudioMixer, setShowAudioMixer] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  // Live café & NPC customer reaction state driven by MatchBoard matches/combos
+  const [cafeReaction, setCafeReaction] = useState<{
+    seq: number;
+    intensity: number;
+    color: string;
+  }>({ seq: 0, intensity: 1, color: '#F6BD60' });
+
+  // Live customer bonus drink order events & fulfilled tip bonuses
+  const [matchedDrinkEvent, setMatchedDrinkEvent] =
+    useState<MatchedDrinkBatchEvent | null>(null);
+  const [customerBonus, setCustomerBonus] = useState<{
+    seq: number;
+    score: number;
+    moves: number;
+  } | null>(null);
+
+  // Track wide desktop landscape (>= 1024px) vs portrait/tablet Café Counter Strip stage
+  const [isDesktopStage, setIsDesktopStage] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = () => setIsDesktopStage(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  // Arrival pulse sequence per Order Ticket target badge when flying objective lands
+  const [arrivePulse, setArrivePulse] = useState<{
+    target: TargetKey | null;
+    seq: number;
+  }>({ target: null, seq: 0 });
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  // Mirror view/modal state onto body for clean inspection & support ?autostart=1
+  useEffect(() => {
+    document.body.dataset.state = levelEndSummary ? 'gameover' : view;
+  }, [view, levelEndSummary]);
+
+  const handleMatchReaction = useCallback(
+    (reaction: { intensity: number; color: string; comboCount: number }) => {
+      setCafeReaction((prev) => ({
+        seq: prev.seq + 1,
+        intensity: reaction.intensity,
+        color: reaction.color,
+      }));
+    },
+    []
+  );
+
+  const handleTargetArrive = useCallback((target: TargetKey) => {
+    setArrivePulse((prev) => ({ target, seq: prev.seq + 1 }));
+  }, []);
+
+  const handleDrinksMatched = useCallback(
+    (counts: Partial<Record<DrinkType, number>>) => {
+      setMatchedDrinkEvent((prev) => ({
+        seq: (prev?.seq ?? 0) + 1,
+        counts,
+      }));
+    },
+    []
+  );
+
+  const handleCustomerOrderFulfilled = useCallback(
+    (event: CustomerOrderFulfilledEvent) => {
+      sound.playCustomerTip(event.bonusMove > 0);
+      setCustomerBonus((prev) => ({
+        seq: (prev?.seq ?? 0) + 1,
+        score: event.bonusScore,
+        moves: event.bonusMove,
+      }));
+      setCafeReaction((prev) => ({
+        seq: prev.seq + 1,
+        intensity: 3,
+        color: '#FFE07D',
+      }));
+    },
+    [sound]
+  );
+
+  // Unlock Web Audio cleanly on first user interaction anywhere in app & dispose on unmount
+  useEffect(() => {
+    const handleFirstGesture = () => {
+      sound.unlock();
+    };
+    window.addEventListener('pointerdown', handleFirstGesture, { once: true });
+    window.addEventListener('keydown', handleFirstGesture, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleFirstGesture);
+      window.removeEventListener('keydown', handleFirstGesture);
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      sound.dispose();
+    };
+  }, [sound]);
+
+  const activeLevel = useMemo(() => getLevelById(activeLevelId), [activeLevelId]);
+  const totalStarsEarned = useMemo(
+    () => LeaderboardService.getTotalStarsEarned(save),
+    [save]
+  );
+  const maxStars = LeaderboardService.getMaxPossibleStars();
+  const spentStars = useMemo(() => LeaderboardService.getSpentStars(save), [save]);
+  const availableStars = useMemo(
+    () => LeaderboardService.getAvailableStars(save),
+    [save]
+  );
+  const totalScore = useMemo(() => LeaderboardService.getTotalScore(save), [save]);
+  const sortedLeaderboard = useMemo(
+    () => LeaderboardService.getSortedLeaderboard(save),
+    [save]
+  );
+
+  // Next recommended playable level for quick-play CTA
+  const nextPlayableLevelId = useMemo(() => {
+    for (const lvl of LEVELS) {
+      if (!save.levelProgress[lvl.id]?.completed) return lvl.id;
+    }
+    return LEVELS[LEVELS.length - 1].id;
+  }, [save.levelProgress]);
+
+  const activeTheme: ThemeName = view === 'playing' ? activeLevel.theme : 'lobby';
+
+  // Audio Settings Updater
+  const updateAudioSettings = (partial: Partial<AudioSettings>) => {
+    sound.unlock();
+    const nextAudio: AudioSettings = { ...save.audio, ...partial };
+    sound.updateSettings(nextAudio);
+    setSave((prev) => LeaderboardService.updateAudio(prev, nextAudio));
+  };
+
+  const handleCycleTrack = () => {
+    sound.unlock();
+    const name = sound.cycleTrackForNewLevel();
+    setCurrentTrackName(name);
+    showToast(`Now Playing: ${name}`);
+  };
+
+  // Start or Replay Level (automatically cycles lo-fi music track 1 -> 2 -> 3 -> 1)
+  const startLevel = useCallback(
+    (levelId: number) => {
+      sound.unlock();
+      const nextTrack = sound.cycleTrackForNewLevel();
+      setCurrentTrackName(nextTrack);
+      setActiveLevelId(levelId);
+      setLevelEndSummary(null);
+      const cfg = getLevelById(levelId);
+      setHud({
+        movesLeft: cfg.moves,
+        score: 0,
+        targetsCollected: {},
+        lastBumpedTarget: null,
+        bumpSeq: 0,
+        fsmState: 'IDLE',
+        comboCount: 0,
+      });
+      setRunKey((k) => k + 1);
+      setView('playing');
+    },
+    [sound]
+  );
+
+  // Support ?autostart=1 (and optional ?level=N) for instant launch into active gameplay
+  const autostartRanRef = useRef(false);
+  useEffect(() => {
+    if (autostartRanRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('autostart') === '1') {
+      autostartRanRef.current = true;
+      const lvlParam = Number(params.get('level'));
+      const targetLvl =
+        Number.isFinite(lvlParam) && lvlParam >= 1 && lvlParam <= LEVELS.length
+          ? lvlParam
+          : 1;
+      startLevel(targetLvl);
+    }
+  }, [startLevel]);
+
+  const handleLevelFinish = useCallback(
+    (result: {
+      won: boolean;
+      score: number;
+      stars: number;
+      movesRemaining: number;
+      bonusPoints: number;
+    }) => {
+      if (result.won) {
+        setSave((prev) => {
+          const rec = LeaderboardService.recordLevelCompletion(
+            prev,
+            activeLevelId,
+            result.score,
+            result.stars
+          );
+          setLevelEndSummary({
+            won: true,
+            levelId: activeLevelId,
+            score: result.score,
+            stars: result.stars,
+            previousBestStars: rec.previousBestStars,
+            newlyEarnedStars: rec.newlyEarnedStars,
+            movesRemaining: result.movesRemaining,
+            bonusPoints: result.bonusPoints,
+            isNewBestScore: rec.isNewBestScore,
+          });
+          return rec.nextSave;
+        });
+      } else {
+        setLevelEndSummary({
+          won: false,
+          levelId: activeLevelId,
+          score: result.score,
+          stars: 0,
+          previousBestStars: save.levelProgress[activeLevelId]?.stars ?? 0,
+          newlyEarnedStars: 0,
+          movesRemaining: 0,
+          bonusPoints: 0,
+          isNewBestScore: false,
+        });
+      }
+    },
+    [activeLevelId, save.levelProgress]
+  );
+
+  // Café Decorator Actions
+  const openDecoratorAt = (category: DecorCategory = 'espressoBar') => {
+    sound.unlock();
+    sound.playDecorEquip();
+    setDecoratorInitialCategory(category);
+    setLevelEndSummary(null);
+    setView('decorator');
+  };
+
+  const handlePurchaseDecor = (decorId: string) => {
+    sound.unlock();
+    const res = LeaderboardService.purchaseDecor(save, decorId);
+    if (!res.ok) {
+      showToast(res.reason ?? 'Not enough Stars yet!');
+      sound.playInvalidSwap();
+      return;
+    }
+    sound.playDecorPurchase();
+    setSave(res.nextSave);
+    showToast('Unlocked & placed in your café!');
+  };
+
+  const handleEquipDecor = (decorId: string) => {
+    sound.unlock();
+    sound.playDecorEquip();
+    setSave((prev) => LeaderboardService.equipDecor(prev, decorId));
+  };
+
+  const handleSetArrangement = (arr: SeatingArrangement) => {
+    sound.unlock();
+    sound.playDecorEquip();
+    setSave((prev) => LeaderboardService.setSeatingArrangement(prev, arr));
+  };
+
+  const handleResetDecor = () => {
+    sound.unlock();
+    sound.playDecorEquip();
+    setSave((prev) => LeaderboardService.resetDecor(prev));
+    showToast('All spent Stars refunded to your balance.');
+  };
+
+  // Star threshold progress percent in Playing HUD
+  const starProgressPct = Math.min(
+    100,
+    Math.round((hud.score / activeLevel.starThresholds[2]) * 100)
+  );
+
+  return (
+    <div className="relative w-full h-full flex flex-col overflow-hidden text-[#FAF3E6]">
+      {/* Living Coffee Shop Studio Backdrop (Full-bleed on desktop landscape; warm café floor beneath portrait strip) */}
+      {view === 'playing' && isDesktopStage && (
+        <div
+          className="fixed inset-0 z-0 pointer-events-none"
+          aria-hidden="true"
+        >
+          <CafeLobbyScene
+            layout={save.cafeLayout}
+            playerName={save.playerName}
+            interactive={false}
+            compactMode
+            stageLayout="backdrop"
+            theme={activeLevel.theme}
+            reactionSeq={cafeReaction.seq}
+            reactionIntensity={cafeReaction.intensity}
+            reactionColor={cafeReaction.color}
+            enableOrders
+            orderResetKey={runKey}
+            matchedDrinkEvent={matchedDrinkEvent}
+            onOrderFulfilled={handleCustomerOrderFulfilled}
+          />
+        </div>
+      )}
+
+      {view === 'playing' && !isDesktopStage && (
+        <div
+          className="fixed inset-0 z-0 pointer-events-none"
+          aria-hidden="true"
+          style={{
+            background:
+              'linear-gradient(180deg, #2D1B12 0%, #3E2618 38%, #4F311D 72%, #2B190F 100%)',
+          }}
+        />
+      )}
+
+      {/* Atmospheric Theme Layer (opaque in lobby/decorator; subtle light scrim + weather particles during play) */}
+      <ThemeBackground theme={activeTheme} overlayMode={view === 'playing'} />
+
+      {/* ==================== TOP BAR (SECTION 1: ZERO-OVERLAP RESPONSIVE NAV) ==================== */}
+      <header className="relative z-30 shrink-0 h-14 px-1.5 sm:px-5 flex items-center justify-between gap-1 sm:gap-3 bg-[#1A110C]/88 backdrop-blur-md border-b border-amber-200/15">
+        {/* Left: Non-shrinking Brand Wordmark */}
+        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              sound.unlock();
+              setLevelEndSummary(null);
+              setView('lobby');
+            }}
+            className="shrink-0 flex items-center gap-1 sm:gap-2 text-left cursor-pointer group whitespace-nowrap"
+          >
+            <span className="w-6 h-6 sm:w-8 sm:h-8 shrink-0 rounded-lg bg-gradient-to-br from-amber-400 to-amber-700 flex items-center justify-center shadow-inner text-[#1B100A]">
+              <Coffee className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" />
+            </span>
+            <span className="font-display text-[13px] sm:text-lg font-bold tracking-tight text-[#FAF3E6] group-hover:text-amber-300 transition-colors whitespace-nowrap">
+              Brew Crush
+            </span>
+          </button>
+
+          {view === 'playing' && (
+            <span className="hidden xl:inline-block text-xs text-amber-200/75 border-l border-amber-200/20 pl-3 truncate max-w-[200px]">
+              Level {activeLevel.id} · {activeLevel.name}
+            </span>
+          )}
+        </div>
+
+        {/* Right: Safe Flex/Scrollable Controls (ml-auto prevents leftward overflow over brand at 390px–1440px) */}
+        <div className="flex-1 min-w-0 flex items-center overflow-x-auto no-scrollbar py-1">
+          <div className="ml-auto flex items-center gap-0.5 sm:gap-1.5 shrink-0">
+            {view !== 'lobby' && (
+              <button
+                type="button"
+                onClick={() => {
+                  sound.unlock();
+                  setLevelEndSummary(null);
+                  setView('lobby');
+                }}
+                aria-label="Back to Café Lobby"
+                title="Back to Café Lobby"
+                className="shrink-0 inline-flex items-center gap-1 p-1 sm:px-2.5 sm:py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-amber-200/15 text-xs font-semibold text-amber-100 cursor-pointer transition-colors whitespace-nowrap"
+              >
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline xl:hidden">Lobby</span>
+                <span className="hidden xl:inline">Café Lobby</span>
+              </button>
+            )}
+
+            {view === 'playing' && (
+              <button
+                type="button"
+                onClick={() => startLevel(activeLevelId)}
+                aria-label="Restart Level"
+                className="shrink-0 inline-flex items-center gap-1 p-1 sm:px-2.5 sm:py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-amber-200/15 text-xs font-semibold text-amber-100 cursor-pointer transition-colors whitespace-nowrap"
+                title="Restart Level"
+              >
+                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden lg:inline">Restart</span>
+              </button>
+            )}
+
+            {view !== 'decorator' && (
+              <button
+                type="button"
+                onClick={() => openDecoratorAt('espressoBar')}
+                className="shrink-0 inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2.5 py-1 sm:py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-xs font-semibold text-amber-200 cursor-pointer transition-colors whitespace-nowrap"
+              >
+                <Paintbrush className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden lg:inline">Decorator</span>
+                <span className="font-mono-num text-amber-300 font-bold">
+                  {availableStars}★
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                sound.unlock();
+                setShowLeaderboard(true);
+              }}
+              className="shrink-0 inline-flex items-center gap-1 p-1 sm:px-2 sm:py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-amber-200/15 text-xs font-semibold text-amber-100 cursor-pointer transition-colors whitespace-nowrap"
+              title="Leaderboard & Save"
+            >
+              <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="hidden xl:inline">Scores</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                sound.unlock();
+                setShowGuide(true);
+              }}
+              className="shrink-0 inline-flex items-center gap-1 p-1 sm:px-2 sm:py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-amber-200/15 text-xs font-semibold text-amber-100 cursor-pointer transition-colors whitespace-nowrap"
+              title="Barista Guide"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span className="hidden xl:inline">Guide</span>
+            </button>
+
+            {/* Independent Music Mute + SFX Mute + Audio Mixer Toggle */}
+            <div className="shrink-0 flex items-center gap-0.5 sm:gap-1 pl-0.5 sm:pl-1 border-l border-amber-200/15">
+              <button
+                type="button"
+                onClick={() =>
+                  updateAudioSettings({ musicMuted: !save.audio.musicMuted })
+                }
+                aria-label={save.audio.musicMuted ? 'Unmute Music' : 'Mute Music'}
+                title={save.audio.musicMuted ? 'Unmute Lo-Fi Music' : 'Mute Lo-Fi Music'}
+                className={`p-1 sm:p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                  save.audio.musicMuted
+                    ? 'bg-white/5 border-white/10 text-amber-100/40'
+                    : 'bg-amber-500/15 border-amber-400/30 text-amber-300'
+                }`}
+              >
+                <Music className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  updateAudioSettings({ sfxMuted: !save.audio.sfxMuted })
+                }
+                aria-label={save.audio.sfxMuted ? 'Unmute SFX' : 'Mute SFX'}
+                title={save.audio.sfxMuted ? 'Unmute Sound Effects' : 'Mute Sound Effects'}
+                className={`p-1 sm:p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                  save.audio.sfxMuted
+                    ? 'bg-white/5 border-white/10 text-amber-100/40'
+                    : 'bg-amber-500/15 border-amber-400/30 text-amber-300'
+                }`}
+              >
+                {save.audio.sfxMuted ? (
+                  <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                ) : (
+                  <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  sound.unlock();
+                  setShowAudioMixer((v) => !v);
+                }}
+                aria-label="Audio volume mixer"
+                title="Audio Volume & Track Controls"
+                className={`p-1 sm:p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                  showAudioMixer
+                    ? 'bg-amber-500 text-[#1A110C] border-amber-400'
+                    : 'bg-white/5 border-amber-200/15 text-amber-100/80 hover:bg-white/10'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Audio Volume & Lo-Fi Track Popover (outside scrollable flex row so never clipped) */}
+        {showAudioMixer && (
+          <div className="absolute right-3 top-14 w-64 rounded-xl bg-[#24160F] border border-amber-200/25 shadow-2xl p-4 z-50 flex flex-col gap-3">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-amber-200">Lo-Fi Radio</span>
+              <button
+                type="button"
+                onClick={handleCycleTrack}
+                className="inline-flex items-center gap-1 text-amber-300 hover:text-amber-200 font-semibold cursor-pointer"
+              >
+                <SkipForward className="w-3.5 h-3.5" />
+                Next Track
+              </button>
+            </div>
+            <div className="text-xs text-amber-100/75 -mt-1.5 truncate">
+              Track {sound.getCurrentTrackNumber()}/3 · {currentTrackName}
+            </div>
+
+            <label className="flex flex-col gap-1 text-xs">
+              <div className="flex justify-between text-amber-100/80">
+                <span>Music Volume</span>
+                <span className="font-mono-num">
+                  {save.audio.musicMuted
+                    ? 'Muted'
+                    : `${Math.round(save.audio.musicVolume * 100)}%`}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round(save.audio.musicVolume * 100)}
+                onChange={(e) =>
+                  updateAudioSettings({
+                    musicMuted: false,
+                    musicVolume: Number(e.target.value) / 100,
+                  })
+                }
+                className="accent-amber-400 cursor-pointer"
+              />
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs">
+              <div className="flex justify-between text-amber-100/80">
+                <span>SFX Volume</span>
+                <span className="font-mono-num">
+                  {save.audio.sfxMuted
+                    ? 'Muted'
+                    : `${Math.round(save.audio.sfxVolume * 100)}%`}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round(save.audio.sfxVolume * 100)}
+                onChange={(e) =>
+                  updateAudioSettings({
+                    sfxMuted: false,
+                    sfxVolume: Number(e.target.value) / 100,
+                  })
+                }
+                className="accent-amber-400 cursor-pointer"
+              />
+            </label>
+          </div>
+        )}
+      </header>
+
+      {/* ==================== MAIN WORKSPACE ==================== */}
+      <main className="relative z-10 flex-1 overflow-y-auto cafe-scroll">
+        {/* ---------- VIEW 1: PERSONALIZED COFFEE SHOP LOBBY ---------- */}
+        {view === 'lobby' && (
+          <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 py-5 flex flex-col gap-6">
+            {/* Hero Coffeehouse Interior Showcase */}
+            <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+              <div className="lg:col-span-8">
+                <CafeLobbyScene
+                  layout={save.cafeLayout}
+                  playerName={save.playerName}
+                  interactive
+                  onSelectSlot={(slot) => openDecoratorAt(slot)}
+                />
+              </div>
+
+              {/* Right: Barista Welcome Card */}
+              <div className="lg:col-span-4 rounded-2xl bg-[#24160F]/90 border border-amber-200/18 p-5 flex flex-col justify-between gap-4 shadow-xl">
+                <div>
+                  <p className="text-[11px] uppercase tracking-[0.2em] text-amber-300/80 font-semibold">
+                    Artisanal Match-3 Coffeehouse
+                  </p>
+                  <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#FAF3E6] mt-1 leading-tight">
+                    {save.playerName}&apos;s Café
+                  </h1>
+                  <p className="text-xs sm:text-sm text-amber-100/75 mt-2 leading-relaxed">
+                    Match handcrafted espresso drinks across 7 atmospheric shifts. Spend
+                    your earned Stars to furnish and style your own coffee shop—click any
+                    part of your café interior to customize it.
+                  </p>
+                </div>
+
+                {/* Clean Typographic Metrics Row (zero-pill discipline) */}
+                <div className="grid grid-cols-3 gap-2 py-3 border-y border-amber-200/15 text-center">
+                  <div>
+                    <div className="font-mono-num text-lg font-bold text-amber-300">
+                      {totalStarsEarned}/{maxStars}
+                    </div>
+                    <div className="text-[11px] text-amber-100/60">Total Stars</div>
+                  </div>
+                  <div className="border-x border-amber-200/15">
+                    <div className="font-mono-num text-lg font-bold text-emerald-300">
+                      {availableStars} ★
+                    </div>
+                    <div className="text-[11px] text-amber-100/60">To Spend</div>
+                  </div>
+                  <div>
+                    <div className="font-mono-num text-lg font-bold text-[#FAF3E6]">
+                      {totalScore.toLocaleString()}
+                    </div>
+                    <div className="text-[11px] text-amber-100/60">Total Score</div>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => startLevel(nextPlayableLevelId)}
+                    className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#1A100A] font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2 shadow-lg cursor-pointer transition-colors"
+                  >
+                    <Play className="w-4 h-4 fill-current" />
+                    Brew Level {nextPlayableLevelId}: {getLevelById(nextPlayableLevelId).name}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openDecoratorAt('espressoBar')}
+                    className="w-full py-2.5 rounded-xl bg-[#FAF3E6] hover:bg-amber-100 text-[#22150D] font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <Paintbrush className="w-4 h-4" />
+                    Open Café Decorator Shop
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            {/* 7-Level Specialty Menu Grid */}
+            <section className="flex flex-col gap-3.5 pb-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-xl font-bold text-[#FAF3E6]">
+                    7-Level Roastery Menu
+                  </h2>
+                  <p className="text-xs text-amber-100/65">
+                    Tier 1 (Levels 1–4): Combo Mastery · Tier 2 (Levels 5–7): Frosted Ice Cubes
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    sound.unlock();
+                    const nextUnlock = !save.unlockAll;
+                    setSave((prev) => LeaderboardService.setUnlockAll(prev, nextUnlock));
+                    showToast(
+                      nextUnlock
+                        ? 'All 7 levels unlocked for open play.'
+                        : 'Sequential progression restored.'
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-amber-200/15 text-xs font-medium text-amber-100/85 cursor-pointer transition-colors"
+                >
+                  {save.unlockAll ? (
+                    <Unlock className="w-3.5 h-3.5 text-emerald-300" />
+                  ) : (
+                    <Lock className="w-3.5 h-3.5 text-amber-300/75" />
+                  )}
+                  {save.unlockAll ? 'All Levels Unlocked' : 'Unlock All Levels'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                {LEVELS.map((lvl) => {
+                  const unlocked = LeaderboardService.isLevelUnlocked(save, lvl.id);
+                  const prog = save.levelProgress[lvl.id];
+                  const earnedStars = prog?.stars ?? 0;
+
+                  return (
+                    <button
+                      key={lvl.id}
+                      type="button"
+                      disabled={!unlocked}
+                      onClick={() => startLevel(lvl.id)}
+                      className={`group text-left p-4 rounded-2xl border transition-all flex flex-col justify-between gap-3 ${
+                        unlocked
+                          ? 'bg-[#261810]/90 hover:bg-[#311F15] border-amber-200/20 hover:border-amber-300/60 cursor-pointer shadow-md hover:-translate-y-0.5'
+                          : 'bg-[#1A110C]/65 border-white/10 opacity-60 cursor-not-allowed'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300/90">
+                            Level {lvl.id} · Tier {lvl.tier}
+                          </span>
+                          <div className="flex items-center gap-0.5">
+                            {[1, 2, 3].map((s) => (
+                              <Star
+                                key={s}
+                                className={`w-3.5 h-3.5 ${
+                                  s <= earnedStars
+                                    ? 'fill-amber-400 text-amber-400'
+                                    : 'text-amber-100/20'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                        </div>
+
+                        <h3 className="font-display text-lg font-bold text-[#FAF3E6] mt-1 group-hover:text-amber-200 transition-colors">
+                          {lvl.name}
+                        </h3>
+                        <p className="text-xs text-amber-100/60">{lvl.subtitle}</p>
+
+                        {/* Exact Target Preview Row */}
+                        <div className="flex flex-wrap items-center gap-2.5 mt-3">
+                          {Object.entries(lvl.targets).map(([key, goal]) => {
+                            const targetKey = key as TargetKey;
+                            const iconUri = getTargetIconDataUri(targetKey);
+                            const label =
+                              targetKey === 'ice'
+                                ? 'Frosted Ice'
+                                : DRINKS[targetKey].shortName;
+                            return (
+                              <div
+                                key={key}
+                                className="inline-flex items-center gap-1 text-xs font-mono-num font-bold text-amber-100/90"
+                              >
+                                <img
+                                  src={iconUri}
+                                  alt={label}
+                                  className="w-6 h-6 object-contain inline-block"
+                                />
+                                <span>{goal}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between pt-2.5 border-t border-amber-200/10 text-xs">
+                        <span className="font-mono-num text-amber-100/70">
+                          {lvl.moves} moves
+                        </span>
+                        {unlocked ? (
+                          <span className="font-semibold text-amber-300 group-hover:translate-x-0.5 transition-transform">
+                            {prog?.bestScore
+                              ? `Best ${prog.bestScore.toLocaleString()}`
+                              : 'Play Shift →'}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-amber-100/50">
+                            <Lock className="w-3 h-3" />
+                            Locked
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* ---------- VIEW 2: CAFÉ DECORATOR SHOP ---------- */}
+        {view === 'decorator' && (
+          <DecoratorShop
+            layout={save.cafeLayout}
+            ownedDecorIds={save.ownedDecorIds}
+            playerName={save.playerName}
+            availableStars={availableStars}
+            totalStarsEarned={totalStarsEarned}
+            spentStars={spentStars}
+            initialCategory={decoratorInitialCategory}
+            onPurchase={handlePurchaseDecor}
+            onEquip={handleEquipDecor}
+            onSetArrangement={handleSetArrangement}
+            onResetDecor={handleResetDecor}
+            onBackToLobby={() => setView('lobby')}
+          />
+        )}
+
+        {/* ---------- VIEW 3: ACTIVE MATCH-3 GAMEPLAY (COMPACT GOAL BANNER + VISIBLE CAFÉ STAGE) ---------- */}
+        {view === 'playing' && (
+          <div className="w-full h-full max-w-5xl mx-auto px-2.5 sm:px-5 py-2 sm:py-3 flex flex-col items-center justify-between gap-2 sm:gap-2.5">
+            {/* SECTION 2: Sleek Single-Row Frosted Goal Banner (~60–72px max height) */}
+            <aside
+              data-testid="goal-banner"
+              className="w-full max-w-[700px] shrink-0 max-h-[76px] rounded-2xl bg-[#fff9ee]/88 backdrop-blur-md text-[#241812] shadow-lg border border-amber-900/20 px-2.5 sm:px-3.5 py-1.5 sm:py-2 flex items-center justify-between gap-2 sm:gap-3"
+            >
+              {/* 1. Compact Level Pill + Short Title */}
+              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
+                <span className="px-1.5 sm:px-2 py-0.5 rounded-lg bg-[#2A1910] text-amber-200 font-mono-num text-[10px] sm:text-xs font-extrabold tracking-wide shrink-0">
+                  L{activeLevel.id}
+                </span>
+                <span className="hidden sm:inline font-display text-xs sm:text-sm font-bold text-[#241812] truncate max-w-[110px] md:max-w-[155px]">
+                  {activeLevel.name}
+                </span>
+              </div>
+
+              {/* 2. Drink Goal Icon(s) + X/Y Counters (including Frosted Ice when present) */}
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                {Object.entries(activeLevel.targets).map(([key, goal]) => {
+                  const targetKey = key as TargetKey;
+                  const collected = Math.min(
+                    goal ?? 0,
+                    hud.targetsCollected[targetKey] ?? 0
+                  );
+                  const done = collected >= (goal ?? 0);
+                  const isArriving =
+                    arrivePulse.target === targetKey && arrivePulse.seq > 0;
+                  const iconUri = getTargetIconDataUri(targetKey);
+                  const label =
+                    targetKey === 'ice'
+                      ? 'Frosted Ice'
+                      : DRINKS[targetKey].shortName;
+
+                  return (
+                    <div
+                      key={isArriving ? `${targetKey}-${arrivePulse.seq}` : targetKey}
+                      data-target-badge={targetKey}
+                      title={`${label}: ${collected}/${goal}`}
+                      className={`inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2 py-1 rounded-xl border transition-transform ${
+                        done
+                          ? 'bg-emerald-100/95 border-emerald-600/45'
+                          : 'bg-[#F3E6D1]/90 border-amber-900/15'
+                      } ${isArriving ? 'animate-badge-arrive' : ''}`}
+                    >
+                      <img
+                        src={iconUri}
+                        alt={label}
+                        className="w-6 h-6 sm:w-7 sm:h-7 shrink-0 object-contain"
+                      />
+                      <span className="font-mono-num text-xs sm:text-sm font-extrabold tabular-nums">
+                        {done ? (
+                          <span className="inline-flex items-center gap-0.5 text-emerald-800">
+                            <Check className="w-3.5 h-3.5 stroke-[3]" />
+                            {goal}/{goal}
+                          </span>
+                        ) : (
+                          <span className="text-[#2E1B10]">
+                            {collected}/{goal}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* 3. Score + Compact 3-Star Progress Bar */}
+              <div className="flex-1 min-w-[74px] max-w-[160px] flex flex-col justify-center gap-1">
+                <div className="flex items-center justify-between gap-1">
+                  <span
+                    data-testid="hud-score"
+                    className="font-mono-num text-xs sm:text-sm font-extrabold text-[#241812] leading-none tabular-nums"
+                  >
+                    {hud.score.toLocaleString()}
+                  </span>
+                  <span className="inline-flex items-center gap-0.5 shrink-0">
+                    {[0, 1, 2].map((idx) => {
+                      const reached = hud.score >= activeLevel.starThresholds[idx];
+                      return (
+                        <Star
+                          key={idx}
+                          className={`w-3 h-3 ${
+                            reached
+                              ? 'fill-amber-500 text-amber-600'
+                              : 'text-amber-900/25'
+                          }`}
+                        />
+                      );
+                    })}
+                  </span>
+                </div>
+                <div className="relative h-1.5 rounded-full bg-[#DFCDAE] overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${starProgressPct}%`,
+                      background: 'linear-gradient(90deg, #D9822B, #F6BD60)',
+                    }}
+                  />
+                </div>
+              </div>
+
+              {/* 4. Bold Rounded Moves Badge */}
+              <div
+                className={`shrink-0 px-2.5 sm:px-3 py-1 rounded-xl text-center border flex flex-col items-center justify-center min-w-[50px] sm:min-w-[58px] ${
+                  hud.movesLeft <= 5
+                    ? 'bg-rose-600 text-white border-rose-700 animate-pulse-low'
+                    : 'bg-[#251710] text-[#FAF3E6] border-amber-950'
+                }`}
+              >
+                <div
+                  data-testid="hud-moves-left"
+                  className="font-mono-num text-base sm:text-xl font-extrabold leading-none tabular-nums"
+                >
+                  {hud.movesLeft}
+                </div>
+                <div className="text-[8px] sm:text-[9px] uppercase tracking-wider font-bold opacity-85 leading-none mt-0.5">
+                  Moves
+                </div>
+              </div>
+            </aside>
+
+            {/* SECTION 3: Visible Café Counter Strip (Tablet Portrait & Phone — unobstructed stage above board!) */}
+            {!isDesktopStage && (
+              <div
+                data-testid="cafe-counter-strip"
+                className="relative w-full max-w-[700px] flex-1 min-h-[168px] max-h-[296px] rounded-2xl overflow-hidden border border-amber-200/25 shadow-xl"
+              >
+                <CafeLobbyScene
+                  layout={save.cafeLayout}
+                  playerName={save.playerName}
+                  interactive={false}
+                  compactMode
+                  stageLayout="strip"
+                  theme={activeLevel.theme}
+                  reactionSeq={cafeReaction.seq}
+                  reactionIntensity={cafeReaction.intensity}
+                  reactionColor={cafeReaction.color}
+                  enableOrders
+                  orderResetKey={runKey}
+                  matchedDrinkEvent={matchedDrinkEvent}
+                  onOrderFulfilled={handleCustomerOrderFulfilled}
+                />
+              </div>
+            )}
+
+            {/* Open Café Studio Headroom on Desktop Landscape so chalkboard & lights shine above board */}
+            {isDesktopStage && (
+              <div
+                data-testid="cafe-counter-strip"
+                className="w-full flex-1 min-h-[28px] max-h-[115px] pointer-events-none"
+                aria-hidden="true"
+              />
+            )}
+
+            {/* Centered 8x8 Match-3 Board Framing the Living Café */}
+            <div className="shrink-0 flex items-center justify-center pb-0.5 sm:pb-1">
+              <MatchBoard
+                level={activeLevel}
+                runKey={runKey}
+                sound={sound}
+                onHudChange={setHud}
+                onMatchReaction={handleMatchReaction}
+                onTargetArrive={handleTargetArrive}
+                onDrinksMatched={handleDrinksMatched}
+                customerBonus={customerBonus}
+                onLevelFinish={handleLevelFinish}
+              />
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* ==================== MODALS ==================== */}
+      {levelEndSummary && (
+        <ResultModal
+          summary={levelEndSummary}
+          availableStars={availableStars}
+          onNextLevel={() => startLevel(Math.min(LEVELS.length, levelEndSummary.levelId + 1))}
+          onReplay={() => startLevel(levelEndSummary.levelId)}
+          onOpenDecorator={() => openDecoratorAt('espressoBar')}
+          onBackToLobby={() => {
+            setLevelEndSummary(null);
+            setView('lobby');
+          }}
+        />
+      )}
+
+      {showLeaderboard && (
+        <LeaderboardModal
+          entries={sortedLeaderboard}
+          playerName={save.playerName}
+          onUpdateName={(name) =>
+            setSave((prev) => LeaderboardService.updatePlayerName(prev, name))
+          }
+          onExportJSON={() => LeaderboardService.exportJSON(save)}
+          onImportJSON={(raw) => {
+            const res = LeaderboardService.importJSON(raw);
+            if (res.ok && res.save) {
+              setSave(res.save);
+              sound.updateSettings(res.save.audio);
+            }
+            return { ok: res.ok, error: res.error };
+          }}
+          onResetAll={() => {
+            const fresh = LeaderboardService.resetAll();
+            setSave(fresh);
+            sound.updateSettings(fresh.audio);
+          }}
+          onClose={() => setShowLeaderboard(false)}
+        />
+      )}
+
+      {showGuide && <GuideModal onClose={() => setShowGuide(false)} />}
+
+      {/* Subtle Toast Banner */}
+      {toast && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#251710]/95 border border-amber-300/45 text-amber-100 text-xs font-semibold shadow-2xl pointer-events-none">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

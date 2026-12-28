@@ -1,0 +1,8 @@
+{
+  "name": "Remix Brew Crush crush crush ",
+  "description": "An artisanal coffeehouse Match-3 puzzle game with 6 custom vector drinks, 7 animated themed levels, procedural lo-fi audio, and a Star-powered Café Decorator Shop.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
