@@ -51,9 +51,9 @@ const SEEDED_RIVALS: LeaderboardEntry[] = [
   {
     id: 'rival-midnight-sora',
     name: 'Midnight Sora',
-    totalScore: 184500,
-    highestLevel: 20,
-    totalStars: 56,
+    totalScore: 268000,
+    highestLevel: 25,
+    totalStars: 70,
     updatedAt: 1735689600000,
   },
   {

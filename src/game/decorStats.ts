@@ -71,6 +71,138 @@ export function formatDecorStatChips(stats: Partial<DecorStats>): string[] {
   return chips;
 }
 
+export type PerkStrength = 'Small' | 'Big' | 'Huge';
+
+export interface DecorStatDetail {
+  key: keyof DecorStats;
+  label: string;
+  strength: PerkStrength | null;
+  pips: 1 | 2 | 3;
+}
+
+export interface UpgradeComparison {
+  gains: string[];
+  swapsOut: string[];
+  summary: string;
+  isUpgrade: boolean;
+}
+
+function classifyStrength(
+  value: number,
+  bigAt: number,
+  hugeAt: number
+): { strength: PerkStrength; pips: 1 | 2 | 3 } {
+  if (value >= hugeAt) return { strength: 'Huge', pips: 3 };
+  if (value >= bigAt) return { strength: 'Big', pips: 2 };
+  return { strength: 'Small', pips: 1 };
+}
+
+/**
+ * Plain-English perk breakdown with cozy tier strength labels (zero `%` signs).
+ */
+export function formatDecorStatDetails(stats: Partial<DecorStats>): DecorStatDetail[] {
+  const details: DecorStatDetail[] = [];
+
+  if ((stats.scoreBonusPct ?? 0) > 0) {
+    const tier = classifyStrength(stats.scoreBonusPct ?? 0, 7, 15);
+    details.push({ key: 'scoreBonusPct', label: 'Higher Score', ...tier });
+  }
+  if ((stats.tipBonusPct ?? 0) > 0) {
+    const tier = classifyStrength(stats.tipBonusPct ?? 0, 12, 24);
+    details.push({ key: 'tipBonusPct', label: 'Bigger Tips', ...tier });
+  }
+  if ((stats.brewChargePct ?? 0) > 0) {
+    const tier = classifyStrength(stats.brewChargePct ?? 0, 15, 28);
+    details.push({ key: 'brewChargePct', label: 'Faster Pot', ...tier });
+  }
+  if ((stats.patienceBonusSec ?? 0) > 0) {
+    const tier = classifyStrength(stats.patienceBonusSec ?? 0, 4, 8);
+    details.push({ key: 'patienceBonusSec', label: 'Longer Patience', ...tier });
+  }
+  if ((stats.bonusMoves ?? 0) > 0) {
+    const moves = stats.bonusMoves ?? 0;
+    details.push({
+      key: 'bonusMoves',
+      label: `+${moves} Move${moves === 1 ? '' : 's'}`,
+      strength: null,
+      pips: moves >= 3 ? 3 : moves >= 2 ? 2 : 1,
+    });
+  }
+
+  return details;
+}
+
+/**
+ * Plain-English comparison between a shop item and what is currently equipped in that slot.
+ * Zero `%` signs or technical formulas — tells players exactly what they gain or swap out.
+ */
+export function formatUpgradeComparison(
+  candidate: Partial<DecorStats>,
+  equipped: Partial<DecorStats>
+): UpgradeComparison {
+  const gains: string[] = [];
+  const swapsOut: string[] = [];
+
+  const checkNumeric = (
+    cVal: number,
+    eVal: number,
+    gainLabel: string,
+    lossLabel: string
+  ) => {
+    if (cVal > eVal) gains.push(gainLabel);
+    else if (cVal < eVal) swapsOut.push(lossLabel);
+  };
+
+  checkNumeric(
+    candidate.scoreBonusPct ?? 0,
+    equipped.scoreBonusPct ?? 0,
+    (equipped.scoreBonusPct ?? 0) > 0 ? 'Even Higher Score' : 'Higher Score',
+    'Higher Score'
+  );
+  checkNumeric(
+    candidate.tipBonusPct ?? 0,
+    equipped.tipBonusPct ?? 0,
+    (equipped.tipBonusPct ?? 0) > 0 ? 'Even Bigger Tips' : 'Bigger Tips',
+    'Bigger Tips'
+  );
+  checkNumeric(
+    candidate.brewChargePct ?? 0,
+    equipped.brewChargePct ?? 0,
+    (equipped.brewChargePct ?? 0) > 0 ? 'Even Faster Pot' : 'Faster Pot',
+    'Faster Pot'
+  );
+  checkNumeric(
+    candidate.patienceBonusSec ?? 0,
+    equipped.patienceBonusSec ?? 0,
+    (equipped.patienceBonusSec ?? 0) > 0 ? 'Even Longer Patience' : 'Longer Patience',
+    'Longer Patience'
+  );
+
+  const moveDiff = (candidate.bonusMoves ?? 0) - (equipped.bonusMoves ?? 0);
+  if (moveDiff > 0) {
+    gains.push(`+${moveDiff} Move${moveDiff === 1 ? '' : 's'}`);
+  } else if (moveDiff < 0) {
+    const lost = Math.abs(moveDiff);
+    swapsOut.push(`+${lost} Move${lost === 1 ? '' : 's'}`);
+  }
+
+  let summary = 'Same perks as equipped';
+  if (gains.length > 0 && swapsOut.length === 0) {
+    summary = `Upgrade: ${gains.join(' · ')}`;
+  } else if (gains.length > 0 && swapsOut.length > 0) {
+    summary = `Adds ${gains.join(' · ')} · Swaps out ${swapsOut.join(', ')}`;
+  } else if (swapsOut.length > 0) {
+    summary = `Swaps out ${swapsOut.join(' · ')}`;
+  }
+
+  return {
+    gains,
+    swapsOut,
+    summary,
+    isUpgrade: gains.length > 0 && swapsOut.length === 0,
+  };
+}
+
 // ==================== AUTO-BREW STATION ====================
 
 export interface AutoBrewTier {
@@ -87,7 +219,7 @@ export const AUTO_BREW_TIERS: AutoBrewTier[] = [
   {
     level: 0,
     name: 'Manual Pour',
-    description: 'Upgrade to automatically pour bonus objective cups every few moves.',
+    description: 'Upgrade to auto-pour bonus goal cups while you match.',
     starCost: 0,
     intervalMoves: 0,
     cupsPoured: 0,
@@ -96,7 +228,7 @@ export const AUTO_BREW_TIERS: AutoBrewTier[] = [
   {
     level: 1,
     name: 'Dripper Assist',
-    description: 'Every 5 moves, auto-pours +1 objective cup and +90 pts.',
+    description: 'Auto-pours 1 goal cup every 5 moves.',
     starCost: 2,
     intervalMoves: 5,
     cupsPoured: 1,
@@ -105,7 +237,7 @@ export const AUTO_BREW_TIERS: AutoBrewTier[] = [
   {
     level: 2,
     name: 'Twin Boiler',
-    description: 'Every 4 moves, auto-pours +2 objective cups and +180 pts.',
+    description: 'Auto-pours 2 goal cups every 4 moves.',
     starCost: 4,
     intervalMoves: 4,
     cupsPoured: 2,
@@ -114,7 +246,7 @@ export const AUTO_BREW_TIERS: AutoBrewTier[] = [
   {
     level: 3,
     name: 'Master Roastery',
-    description: 'Every 3 moves, auto-pours +2 cups and zaps 1 Frosted Ice.',
+    description: 'Auto-pours 2 goal cups & melts 1 Ice every 3 moves.',
     starCost: 6,
     intervalMoves: 3,
     cupsPoured: 2,
@@ -167,7 +299,7 @@ export const BARISTA_ABILITIES: BaristaAbility[] = [
     id: 'espresso-surge',
     name: 'Espresso Surge',
     shortName: 'Surge',
-    description: 'Forges a random Line Blaster on the board.',
+    description: 'Turns a random cup on your tray into a Line Blaster.',
     starCost: 2,
     chargeCost: 60,
   },
@@ -175,7 +307,7 @@ export const BARISTA_ABILITIES: BaristaAbility[] = [
     id: 'golden-tip',
     name: 'Golden Tip',
     shortName: '2× Tip',
-    description: 'Doubles your next customer tip & grants +250 score.',
+    description: 'Doubles your next guest tip & adds bonus score.',
     starCost: 3,
     chargeCost: 75,
   },
@@ -183,11 +315,17 @@ export const BARISTA_ABILITIES: BaristaAbility[] = [
     id: 'free-shuffle',
     name: 'Free Shuffle',
     shortName: 'Shuffle',
-    description: 'Refreshes the board layout without spending a move.',
+    description: 'Refreshes your tray with no move lost.',
     starCost: 2,
     chargeCost: 45,
   },
 ];
+
+export function formatAbilityChargePace(chargeCost: number): string {
+  if (chargeCost <= 50) return 'Quick Pot';
+  if (chargeCost <= 65) return 'Medium Pot';
+  return 'Full Pot';
+}
 
 export function getAbilityById(id: string): BaristaAbility | undefined {
   return BARISTA_ABILITIES.find((a) => a.id === id);

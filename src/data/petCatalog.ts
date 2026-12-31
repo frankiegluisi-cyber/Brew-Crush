@@ -35,7 +35,7 @@ export const PET_SPECIES: PetSpecies[] = [
     name: 'Mochi the Calico',
     title: 'Calm Guest Companion',
     description: 'Purrs beside the pastry case, soothing impatient morning regulars.',
-    perkLabel: '+5s Guest Patience, +2% Score',
+    perkLabel: 'Calmer Guests · Higher Score',
     cost: EXTRA_PET_STAR_COST,
     accentHex: '#F4A261',
     baseStats: {
@@ -48,7 +48,7 @@ export const PET_SPECIES: PetSpecies[] = [
     name: 'Biscuit the Corgi',
     title: 'Tip-Jar Greeter',
     description: 'Greets every regular with a wagging tail and charms extra café tips.',
-    perkLabel: '+15% Tips, +2% Score',
+    perkLabel: 'Bigger Tips · Higher Score',
     cost: EXTRA_PET_STAR_COST,
     accentHex: '#E9C46A',
     baseStats: {
@@ -59,9 +59,9 @@ export const PET_SPECIES: PetSpecies[] = [
   {
     id: 'monkey',
     name: 'Bongo the Barista Monkey',
-    title: 'Espresso Charge Helper',
-    description: 'Claps along to cascades and helps charge barista abilities faster.',
-    perkLabel: '+18% Brew Charge, +2% Score',
+    title: 'Espresso Helper',
+    description: 'Claps along to cascades and helps ready your coffee pot tricks faster.',
+    perkLabel: 'Faster Pot · Higher Score',
     cost: EXTRA_PET_STAR_COST,
     accentHex: '#9E6240',
     baseStats: {

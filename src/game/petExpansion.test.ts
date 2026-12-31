@@ -9,6 +9,7 @@ import {
   DEFAULT_PET_BED_ID,
   DEFAULT_PET_OUTFIT_ID,
   EXTRA_PET_STAR_COST,
+  PET_SPECIES,
 } from '../data/petCatalog';
 import {
   createDefaultSave,
@@ -156,8 +157,8 @@ test('legacy brew_crush_save_v2 migration populates safe pet/daily defaults and 
   assert.equal(def.activePetId, null);
 });
 
-test('Levels 1-20 have valid progression, 5 chapters, twists, coordinate bounds, and deterministic Daily Rush', () => {
-  assert.equal(LEVELS.length, 20);
+test('Levels 1-25 have valid progression, 6 chapters, twists, coordinate bounds, and deterministic Daily Rush', () => {
+  assert.equal(LEVELS.length, 25);
 
   const chaptersSeen = new Set<string>();
   const twistsSeen = new Set<string>();
@@ -165,7 +166,7 @@ test('Levels 1-20 have valid progression, 5 chapters, twists, coordinate bounds,
   for (let idx = 0; idx < LEVELS.length; idx++) {
     const lvl = LEVELS[idx]!;
     assert.equal(lvl.id, idx + 1);
-    assert.ok(lvl.moves >= 18 && lvl.moves <= 28, `Level ${lvl.id} moves out of range`);
+    assert.ok(lvl.moves >= 18 && lvl.moves <= 30, `Level ${lvl.id} moves out of range`);
     assert.ok(lvl.chapter, `Level ${lvl.id} missing chapter`);
     chaptersSeen.add(lvl.chapter!);
 
@@ -209,10 +210,16 @@ test('Levels 1-20 have valid progression, 5 chapters, twists, coordinate bounds,
     }
   }
 
-  assert.equal(chaptersSeen.size, 5);
+  assert.equal(chaptersSeen.size, 6);
+  assert.ok(chaptersSeen.has('Grand Reserve Lounge'));
   assert.ok(twistsSeen.has('double-frost'));
   assert.ok(twistsSeen.has('coffee-spill'));
   assert.ok(twistsSeen.has('vip-golden'));
+
+  // Zero % signs in user-facing PET_SPECIES perkLabels
+  for (const sp of PET_SPECIES) {
+    assert.equal(sp.perkLabel.includes('%'), false, `Unexpected % in perkLabel for ${sp.id}`);
+  }
 
   // Explicit drinkSet override and midnight SVG gradient prefix check
   assert.equal(getDrinkSetIdForLevel(1, 'midnight'), 'midnight');

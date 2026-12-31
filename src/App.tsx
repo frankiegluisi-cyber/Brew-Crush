@@ -722,6 +722,7 @@ export default function App() {
             activeStats={activeCafeStats}
             npcSignal={npcSignal}
             goldenTipActive={goldenTipActive}
+            vipGoldenMode={activeLevel.twist === 'vip-golden'}
             levelId={activeLevel.id}
             activePetId={activePetId}
             petOutfitId={save.petOutfitId}
@@ -1115,7 +1116,7 @@ export default function App() {
               </div>
             </section>
 
-            {/* 20-Level Specialty Menu Grid */}
+            {/* 25-Level Specialty Menu Grid */}
             <section className="flex flex-col gap-3.5 pb-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -1123,7 +1124,7 @@ export default function App() {
                     {LEVELS.length}-Level Roastery Menu
                   </h2>
                   <p className="text-xs text-amber-100/65">
-                    Tier 1 (Levels 1–4): Combo Mastery · Tier 2 (Levels 5–20): Frosted Ice, Spills &amp; VIPs
+                    Tier 1 (Levels 1–4): Combo Mastery · Tier 2 (Levels 5–{LEVELS.length}): Frosted Ice, Spills &amp; VIPs
                   </p>
                 </div>
 
@@ -1286,20 +1287,20 @@ export default function App() {
             {/* SECTION 2: Cozy Single-Row Frosted Goal Banner with generous breathing room */}
             <aside
               data-testid="goal-banner"
-              className="w-full max-w-[700px] shrink-0 mt-1 mb-0.5 rounded-3xl bg-[#fff9ee]/92 backdrop-blur-md text-[#241812] shadow-lg border border-amber-900/20 px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2.5 sm:gap-3.5"
+              className="w-full max-w-[820px] shrink-0 mt-1 mb-0.5 rounded-3xl bg-[#fff9ee]/92 backdrop-blur-md text-[#241812] shadow-lg border border-amber-900/20 px-3 sm:px-4 py-2 sm:py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-3"
             >
               {/* 1. Compact Level Pill + Short Title */}
-              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
+              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink">
                 <span className="px-2 sm:px-2.5 py-0.5 rounded-full bg-[#2A1910] text-amber-200 font-mono-num text-[10px] sm:text-xs font-extrabold tracking-wide shrink-0">
                   L{activeLevel.id}
                 </span>
-                <span className="hidden sm:inline font-display text-xs sm:text-sm font-bold text-[#241812] truncate max-w-[110px] md:max-w-[155px]">
+                <span className="hidden md:inline font-display text-xs sm:text-sm font-bold text-[#241812] truncate max-w-[110px] lg:max-w-[155px]">
                   {activeLevel.name}
                 </span>
               </div>
 
               {/* 2. Drink Goal Icon(s) + X/Y Counters (including Frosted Ice when present) */}
-              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
                 {Object.entries(activeLevel.targets).map(([key, goal]) => {
                   const targetKey = key as TargetKey;
                   const collected = Math.min(
@@ -1435,6 +1436,7 @@ export default function App() {
                   activeStats={activeCafeStats}
                   npcSignal={npcSignal}
                   goldenTipActive={goldenTipActive}
+                  vipGoldenMode={activeLevel.twist === 'vip-golden'}
                   levelId={activeLevel.id}
                   activePetId={activePetId}
                   petOutfitId={save.petOutfitId}

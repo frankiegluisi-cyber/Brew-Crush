@@ -49,6 +49,8 @@ export interface CafeLobbySceneProps {
   onClickPet?: () => void;
   /** Equipped Guest Love satisfaction accents */
   equippedSatisfactionIds?: string[];
+  /** True when the active level twist is 'vip-golden' (all customer orders become Golden Tip orders) */
+  vipGoldenMode?: boolean;
 }
 
 const WINDOW_SKY_PALETTES: Record<ThemeName, [string, string, string]> = {
@@ -103,6 +105,7 @@ export function CafeLobbyScene({
   petCelebrateSeq = 0,
   onClickPet,
   equippedSatisfactionIds = [],
+  vipGoldenMode = false,
 }: CafeLobbySceneProps) {
   const [hoveredSlot, setHoveredSlot] = useState<DecorCategory | null>(null);
   const [celebrating, setCelebrating] = useState(false);
@@ -811,7 +814,10 @@ export function CafeLobbyScene({
             activeStats={activeStats}
             npcSignal={npcSignal}
             goldenTipActive={goldenTipActive}
+            vipGoldenMode={vipGoldenMode}
             levelId={levelId}
+            equippedSatisfactionIds={equippedSatisfactionIds}
+            activePetId={activePetId}
           />
         )}
 

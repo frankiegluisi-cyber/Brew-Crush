@@ -23,6 +23,10 @@ import {
   DEFAULT_PET_BED_ID,
   DEFAULT_PET_OUTFIT_ID,
   EXTRA_PET_STAR_COST,
+  getPetAccessoryById,
+  getPetBedById,
+  getPetOutfitById,
+  getPetSpeciesById,
   PET_ACCESSORIES,
   PET_BEDS,
   PET_OUTFITS,
@@ -38,7 +42,10 @@ import {
 import {
   BARISTA_ABILITIES,
   computeActiveCafeStats,
+  formatAbilityChargePace,
   formatDecorStatChips,
+  formatDecorStatDetails,
+  formatUpgradeComparison,
   getAutoBrewTier,
   getDecorStats,
   MAX_AUTO_BREW_LEVEL,
@@ -195,13 +202,18 @@ export function DecoratorShop({
     autoBrewLevel,
     petBonus
   );
-  const activeBoostChips = formatDecorStatChips(activeStats);
+  const activeBoostDetails = formatDecorStatDetails(activeStats);
   const currentAutoBrew = getAutoBrewTier(autoBrewLevel);
   const nextAutoBrew =
     autoBrewLevel < MAX_AUTO_BREW_LEVEL
       ? getAutoBrewTier(autoBrewLevel + 1)
       : null;
   const moodBonusChips = formatDecorStatChips(PET_MOOD_BONUS);
+  const equippedPetSpeciesStats = getPetSpeciesById(activePetId)?.baseStats ?? {};
+  const equippedPetOutfitStats = getPetOutfitById(petOutfitId ?? DEFAULT_PET_OUTFIT_ID)?.stats ?? {};
+  const equippedPetAccessoryStats =
+    getPetAccessoryById(petAccessoryId ?? DEFAULT_PET_ACCESSORY_ID)?.stats ?? {};
+  const equippedPetBedStats = getPetBedById(petBedId ?? DEFAULT_PET_BED_ID)?.stats ?? {};
   const combinedPreviewBadge =
     activePreview?.name ??
     activePetSpeciesPreview?.name ??
@@ -314,31 +326,38 @@ export function DecoratorShop({
             equippedSatisfactionIds={displayEquippedSatisfactionIds}
           />
 
-          {/* Compact 1-Line Active Café Boosts Summary Bar */}
+          {/* Grouped Scannable Active Café Boosts Summary Bar (Zero % Signs) */}
           <div
             data-testid="active-cafe-boosts"
             className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-[#2A1B12]/90 border border-amber-300/20 text-xs"
           >
             <span className="font-semibold text-amber-200 whitespace-nowrap">
-              Active Café Boosts:
+              Active Café Boosts
             </span>
             <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
-              {activeBoostChips.length > 0 ? (
-                activeBoostChips.map((chip) => (
+              {activeBoostDetails.length > 0 ? (
+                activeBoostDetails.map((detail) => (
                   <span
-                    key={chip}
-                    className="px-2.5 py-0.5 rounded-full bg-white/8 text-amber-100 border border-amber-200/15"
+                    key={detail.key}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/8 text-amber-100 border border-amber-200/18"
                   >
-                    {chip}
+                    <span>{detail.label}</span>
+                    {detail.strength && (
+                      <span className="text-[10px] font-semibold text-amber-300/90">
+                        · {detail.strength}
+                      </span>
+                    )}
                   </span>
                 ))
               ) : (
-                <span className="px-2.5 py-0.5 rounded-full bg-white/5 text-amber-100/60">
-                  Starter Café
+                <span className="px-2.5 py-0.5 rounded-full bg-white/5 text-amber-100/65">
+                  Starter Café · Add decor for perks
                 </span>
               )}
               <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-200 border border-amber-400/25">
-                Auto-Brew Lv {autoBrewLevel}
+                {autoBrewLevel > 0
+                  ? `Auto-Brew: Every ${currentAutoBrew.intervalMoves} moves`
+                  : 'Auto-Brew Off'}
               </span>
               {petBonus.petMoodActive && (
                 <span
@@ -392,16 +411,20 @@ export function DecoratorShop({
                   <h3 className="font-display font-bold text-sm text-[#FAF3E6] mt-0.5">
                     {currentAutoBrew.name}
                   </h3>
-                  <p className="text-xs text-amber-100/70 mt-0.5 leading-snug">
-                    {nextAutoBrew ? nextAutoBrew.description : currentAutoBrew.description}
+                  <p className="text-xs text-amber-100/75 mt-0.5 leading-snug">
+                    {autoBrewLevel > 0
+                      ? currentAutoBrew.description
+                      : nextAutoBrew
+                        ? nextAutoBrew.description
+                        : currentAutoBrew.description}
                   </p>
                 </div>
               </div>
               <div className="flex items-center justify-between gap-2 pt-2 border-t border-amber-200/10">
-                <span className="text-[11px] font-mono-num text-amber-200/75">
+                <span className="text-[11px] text-amber-200/80 font-medium">
                   {nextAutoBrew
-                    ? `Next: Lv ${nextAutoBrew.level} · ${nextAutoBrew.intervalMoves} moves`
-                    : 'Max Tier Active'}
+                    ? `Next: ${nextAutoBrew.name} (every ${nextAutoBrew.intervalMoves} moves)`
+                    : 'Top Coffeehouse Tier'}
                 </span>
                 {nextAutoBrew ? (
                   <button
@@ -428,27 +451,31 @@ export function DecoratorShop({
 
             {/* Barista Abilities Cards */}
             <div className="p-3.5 rounded-xl bg-[#241710]/90 border border-amber-200/15 flex flex-col gap-2">
-              <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-300 uppercase tracking-wider">
-                <Zap className="w-3.5 h-3.5" />
-                Barista Abilities
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-300 uppercase tracking-wider">
+                  <Zap className="w-3.5 h-3.5" />
+                  Barista Abilities
+                </div>
+                <span className="text-[10px] text-amber-100/60">Fills as you match</span>
               </div>
               <div className="flex flex-col gap-1.5">
                 {BARISTA_ABILITIES.map((ability) => {
                   const unlocked = unlockedAbilitySet.has(ability.id);
                   const canAfford = availableStars >= ability.starCost;
+                  const paceLabel = formatAbilityChargePace(ability.chargeCost);
                   return (
                     <div
                       key={ability.id}
                       className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white/5 border border-amber-200/10"
                     >
                       <div className="min-w-0">
-                        <div className="text-xs font-bold text-[#FAF3E6] truncate">
-                          {ability.name}{' '}
-                          <span className="font-mono-num text-[10px] text-amber-300/80">
-                            ({ability.chargeCost}⚡)
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-[#FAF3E6]">
+                          <span className="truncate">{ability.name}</span>
+                          <span className="shrink-0 px-1.5 py-0.5 rounded bg-amber-400/12 text-[10px] font-semibold text-amber-200/90">
+                            {paceLabel}
                           </span>
                         </div>
-                        <div className="text-[11px] text-amber-100/65 truncate">
+                        <div className="text-[11px] text-amber-100/70 leading-snug mt-0.5">
                           {ability.description}
                         </div>
                       </div>
@@ -481,11 +508,11 @@ export function DecoratorShop({
 
         {/* Right: Categorized Catalog */}
         <div className="lg:col-span-5 flex flex-col gap-4">
-          {/* Category Tabs (single-row horizontally scrollable pills) */}
+          {/* Category Tabs (clean wrapping pills so all 6 tabs stay visible without clipping) */}
           <div
             role="tablist"
             aria-label="Shop categories"
-            className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1.5 snap-x"
+            className="flex flex-wrap items-center gap-1.5 pb-1"
           >
             {DECOR_CATEGORIES.map((cat) => {
               const active = shopTab === cat.id;
@@ -503,25 +530,20 @@ export function DecoratorShop({
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={(e) => {
+                  onClick={() => {
                     setShopTab(cat.id);
                     setPreviewedItem(null);
                     setPreviewedPetSpecies(null);
                     setPreviewedPetItem(null);
                     setPreviewedLoveItem(null);
-                    e.currentTarget.scrollIntoView({
-                      behavior: 'smooth',
-                      block: 'nearest',
-                      inline: 'nearest',
-                    });
                   }}
-                  className={`relative min-h-[44px] shrink-0 snap-start inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`relative min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs sm:text-[13px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
                     active
-                      ? 'bg-[#FAF3E6] text-[#1E120B] border-amber-400 shadow-md after:content-[""] after:absolute after:inset-x-3.5 after:bottom-1 after:border-b-[2.5px] after:border-amber-600'
+                      ? 'bg-[#FAF3E6] text-[#1E120B] border-amber-400 shadow-md after:content-[""] after:absolute after:inset-x-3 after:bottom-1 after:border-b-[2.5px] after:border-amber-600'
                       : 'bg-[#251811]/90 text-amber-100/85 border-amber-200/20 hover:border-amber-200/45'
                   }`}
                 >
-                  <CatIcon className="w-4 h-4 shrink-0" />
+                  <CatIcon className="w-3.5 h-3.5 shrink-0" />
                   <span>{TAB_SHORT_LABELS[cat.id]}</span>
                 </button>
               );
@@ -532,23 +554,18 @@ export function DecoratorShop({
               role="tab"
               aria-selected={shopTab === 'pet'}
               data-testid="shop-tab-pet"
-              onClick={(e) => {
+              onClick={() => {
                 setShopTab('pet');
                 setPreviewedItem(null);
                 setPreviewedLoveItem(null);
-                e.currentTarget.scrollIntoView({
-                  behavior: 'smooth',
-                  block: 'nearest',
-                  inline: 'nearest',
-                });
               }}
-              className={`relative min-h-[44px] shrink-0 snap-start inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
+              className={`relative min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs sm:text-[13px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
                 shopTab === 'pet'
-                  ? 'bg-[#FAF3E6] text-[#1E120B] border-amber-400 shadow-md after:content-[""] after:absolute after:inset-x-3.5 after:bottom-1 after:border-b-[2.5px] after:border-amber-600'
+                  ? 'bg-[#FAF3E6] text-[#1E120B] border-amber-400 shadow-md after:content-[""] after:absolute after:inset-x-3 after:bottom-1 after:border-b-[2.5px] after:border-amber-600'
                   : 'bg-[#251811]/90 text-amber-100/85 border-amber-200/20 hover:border-amber-200/45'
               }`}
             >
-              <PawPrint className="w-4 h-4 shrink-0" />
+              <PawPrint className="w-3.5 h-3.5 shrink-0" />
               <span>Pet</span>
             </button>
 
@@ -557,24 +574,19 @@ export function DecoratorShop({
               role="tab"
               aria-selected={shopTab === 'love'}
               data-testid="shop-tab-love"
-              onClick={(e) => {
+              onClick={() => {
                 setShopTab('love');
                 setPreviewedItem(null);
                 setPreviewedPetSpecies(null);
                 setPreviewedPetItem(null);
-                e.currentTarget.scrollIntoView({
-                  behavior: 'smooth',
-                  block: 'nearest',
-                  inline: 'nearest',
-                });
               }}
-              className={`relative min-h-[44px] shrink-0 snap-start inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
+              className={`relative min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs sm:text-[13px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
                 shopTab === 'love'
-                  ? 'bg-rose-100 text-[#3B1221] border-rose-400 shadow-md after:content-[""] after:absolute after:inset-x-3.5 after:bottom-1 after:border-b-[2.5px] after:border-rose-500'
+                  ? 'bg-rose-100 text-[#3B1221] border-rose-400 shadow-md after:content-[""] after:absolute after:inset-x-3 after:bottom-1 after:border-b-[2.5px] after:border-rose-500'
                   : 'bg-[#2E181E]/90 text-rose-100 border-rose-300/30 hover:border-rose-300/60'
               }`}
             >
-              <Heart className={`w-4 h-4 shrink-0 ${shopTab === 'love' ? 'fill-rose-500 text-rose-500' : 'fill-rose-400 text-rose-300'}`} />
+              <Heart className={`w-3.5 h-3.5 shrink-0 ${shopTab === 'love' ? 'fill-rose-500 text-rose-500' : 'fill-rose-400 text-rose-300'}`} />
               <span>Guest Love</span>
             </button>
           </div>
@@ -760,7 +772,10 @@ export function DecoratorShop({
                   const unlockCost = getPetSpeciesUnlockCost(ownedPetIds, sp.id);
                   const canAfford = availableStars >= unlockCost;
                   const isPreviewing = previewedPetSpecies?.id === sp.id;
-                  const statChips = formatDecorStatChips(sp.baseStats);
+                  const statDetails = formatDecorStatDetails(sp.baseStats);
+                  const comparison = !equipped
+                    ? formatUpgradeComparison(sp.baseStats, equippedPetSpeciesStats)
+                    : null;
 
                   return (
                     <div
@@ -779,16 +794,16 @@ export function DecoratorShop({
                       }`}
                     >
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                           <span
                             className="w-3 h-3 rounded-full shrink-0 border border-black/30"
                             style={{ backgroundColor: sp.accentHex }}
                           />
-                          <h3 className="font-display font-bold text-sm sm:text-base text-[#FAF3E6] truncate">
+                          <h3 className="font-display font-bold text-sm sm:text-base text-[#FAF3E6] leading-snug">
                             {sp.name}
                           </h3>
                           {unlockCost === 0 && !owned && (
-                            <span className="text-[11px] text-emerald-300 font-semibold">
+                            <span className="text-[11px] text-emerald-300 font-semibold whitespace-nowrap shrink-0">
                               First Pet Free
                             </span>
                           )}
@@ -797,15 +812,29 @@ export function DecoratorShop({
                           {sp.description}
                         </p>
                         <div className="flex flex-wrap items-center gap-1 mt-1.5">
-                          {statChips.map((chip) => (
+                          {statDetails.map((detail) => (
                             <span
-                              key={chip}
-                              className="px-1.5 py-0.5 rounded bg-amber-400/12 border border-amber-300/25 text-[10px] font-mono-num font-bold text-amber-200"
+                              key={detail.key}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-400/12 border border-amber-300/25 text-[10px] font-bold text-amber-200"
                             >
-                              {chip}
+                              <span>{detail.label}</span>
+                              {detail.strength && (
+                                <span className="text-amber-300/85 font-semibold">
+                                  · {detail.strength}
+                                </span>
+                              )}
                             </span>
                           ))}
                         </div>
+                        {comparison && (
+                          <div
+                            className={`mt-1.5 text-[11px] font-semibold leading-snug ${
+                              comparison.isUpgrade ? 'text-emerald-300' : 'text-amber-200/75'
+                            }`}
+                          >
+                            {comparison.summary}
+                          </div>
+                        )}
                       </div>
 
                       <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
@@ -856,9 +885,24 @@ export function DecoratorShop({
               {/* Pet Cosmetics Sub-sections: Outfits, Accessories, Café Beds */}
               {(
                 [
-                  { title: 'Outfits', items: PET_OUTFITS, equippedId: petOutfitId ?? DEFAULT_PET_OUTFIT_ID },
-                  { title: 'Accessories', items: PET_ACCESSORIES, equippedId: petAccessoryId ?? DEFAULT_PET_ACCESSORY_ID },
-                  { title: 'Café Beds', items: PET_BEDS, equippedId: petBedId ?? DEFAULT_PET_BED_ID },
+                  {
+                    title: 'Outfits',
+                    items: PET_OUTFITS,
+                    equippedId: petOutfitId ?? DEFAULT_PET_OUTFIT_ID,
+                    equippedStats: equippedPetOutfitStats,
+                  },
+                  {
+                    title: 'Accessories',
+                    items: PET_ACCESSORIES,
+                    equippedId: petAccessoryId ?? DEFAULT_PET_ACCESSORY_ID,
+                    equippedStats: equippedPetAccessoryStats,
+                  },
+                  {
+                    title: 'Café Beds',
+                    items: PET_BEDS,
+                    equippedId: petBedId ?? DEFAULT_PET_BED_ID,
+                    equippedStats: equippedPetBedStats,
+                  },
                 ] as const
               ).map((section) => (
                 <div key={section.title} className="flex flex-col gap-2">
@@ -870,7 +914,10 @@ export function DecoratorShop({
                     const equipped = section.equippedId === item.id;
                     const canAfford = availableStars >= item.cost;
                     const isPreviewing = previewedPetItem?.id === item.id;
-                    const statChips = formatDecorStatChips(item.stats);
+                    const statDetails = formatDecorStatDetails(item.stats);
+                    const comparison = !equipped
+                      ? formatUpgradeComparison(item.stats, section.equippedStats)
+                      : null;
 
                     return (
                       <div
@@ -896,21 +943,35 @@ export function DecoratorShop({
                             {item.description}
                           </p>
                           <div className="flex flex-wrap items-center gap-1 mt-1.5">
-                            {statChips.length > 0 ? (
-                              statChips.map((chip) => (
+                            {statDetails.length > 0 ? (
+                              statDetails.map((detail) => (
                                 <span
-                                  key={chip}
-                                  className="px-1.5 py-0.5 rounded bg-amber-400/12 border border-amber-300/25 text-[10px] font-mono-num font-bold text-amber-200"
+                                  key={detail.key}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-400/12 border border-amber-300/25 text-[10px] font-bold text-amber-200"
                                 >
-                                  {chip}
+                                  <span>{detail.label}</span>
+                                  {detail.strength && (
+                                    <span className="text-amber-300/85 font-semibold">
+                                      · {detail.strength}
+                                    </span>
+                                  )}
                                 </span>
                               ))
                             ) : (
                               <span className="px-1.5 py-0.5 rounded bg-white/5 text-[10px] text-amber-100/55">
-                                Baseline Style
+                                Cozy Look
                               </span>
                             )}
                           </div>
+                          {comparison && (
+                            <div
+                              className={`mt-1 text-[11px] font-semibold leading-snug ${
+                                comparison.isUpgrade ? 'text-emerald-300' : 'text-amber-200/75'
+                              }`}
+                            >
+                              {comparison.summary}
+                            </div>
+                          )}
                         </div>
 
                         <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
@@ -966,7 +1027,12 @@ export function DecoratorShop({
                 const equipped = layout[item.category] === item.id;
                 const isPreviewing = previewedItem?.id === item.id;
                 const canAfford = availableStars >= item.cost;
-                const statChips = formatDecorStatChips(getDecorStats(item.id));
+                const itemStats = getDecorStats(item.id);
+                const equippedSlotStats = getDecorStats(layout[item.category]);
+                const statDetails = formatDecorStatDetails(itemStats);
+                const comparison = !equipped
+                  ? formatUpgradeComparison(itemStats, equippedSlotStats)
+                  : null;
 
                 return (
                   <div
@@ -1018,21 +1084,35 @@ export function DecoratorShop({
                           {item.description}
                         </p>
                         <div className="flex flex-wrap items-center gap-1 mt-1.5">
-                          {statChips.length > 0 ? (
-                            statChips.map((chip) => (
+                          {statDetails.length > 0 ? (
+                            statDetails.map((detail) => (
                               <span
-                                key={chip}
-                                className="px-1.5 py-0.5 rounded bg-amber-400/12 border border-amber-300/25 text-[10px] font-mono-num font-bold text-amber-200"
+                                key={detail.key}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-400/12 border border-amber-300/25 text-[10px] font-bold text-amber-200"
                               >
-                                {chip}
+                                <span>{detail.label}</span>
+                                {detail.strength && (
+                                  <span className="text-amber-300/85 font-semibold">
+                                    · {detail.strength}
+                                  </span>
+                                )}
                               </span>
                             ))
                           ) : (
                             <span className="px-1.5 py-0.5 rounded bg-white/5 text-[10px] text-amber-100/55">
-                              Baseline Style
+                              Starter Style
                             </span>
                           )}
                         </div>
+                        {comparison && (
+                          <div
+                            className={`mt-1 text-[11px] font-semibold leading-snug ${
+                              comparison.isUpgrade ? 'text-emerald-300' : 'text-amber-200/75'
+                            }`}
+                          >
+                            {comparison.summary}
+                          </div>
+                        )}
                       </div>
                     </div>
 
